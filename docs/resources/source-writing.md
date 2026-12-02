@@ -479,7 +479,7 @@ An unexpected exception is reported with a general code such as
 object itself to `sourcePlanDiagnosticCategory`, before serializing or copying
 it, to get `internal`; a bare code or a copy reads as `validation`.
 
-`readSourceProject` and `snapshotSourceTree` throw `SourceTreeError` for an
+`readSourceProject` throws `SourceTreeError` for an
 invalid or oversized tree, with the same diagnostic on its `diagnostic`
 property. The three planners return it in their result.
 

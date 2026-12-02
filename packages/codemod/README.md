@@ -139,7 +139,8 @@ or dropdowns with groups, the codemod keeps the first kind and reports the rest.
 Attributes can be quoted strings, literal numbers and booleans (`cols={2}`,
 `defaultOpen={false}`) or boolean shorthand (`defaultOpen`). The codemod dedents
 indented bodies, including those under multi-line opening tags, and keeps LF, CRLF
-and CR line endings.
+and CR line endings. A page whose links to renamed pages are rewritten is written
+as `topik format` writes it, with LF line endings and no byte order mark.
 
 The codemod never guesses. It keeps a file unchanged and reports a warning when
 the file contains any of these:

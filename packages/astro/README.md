@@ -68,8 +68,9 @@ section of the assets guide for asset naming.
 
 ## Navigation
 
-A wiki loader's `getNavigation()` compiles the wiki directory and resolves to its
-`navigation` tree (`WikiNavNode[]`), for rendering a sidebar:
+A wiki loader's `getNavigation()` resolves to the `navigation` tree
+(`WikiNavNode[]`) of its last load, for rendering a sidebar. Before the first
+load, or after a failed reload, it compiles the wiki directory:
 
 ```astro
 ---

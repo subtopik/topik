@@ -228,6 +228,29 @@ describe("topikWikiLoader", () => {
     }
   });
 
+  test("keeps the navigation of same-named loaders over different directories apart", async () => {
+    const dirs: string[] = [];
+    try {
+      const loaders = [];
+      for (const page of ["alpha", "beta"]) {
+        const dir = await mkdtemp(join(tmpdir(), "topik-astro-wiki-"));
+        dirs.push(dir);
+        await writeFile(
+          join(dir, "wiki.yaml"),
+          `id: docs\ntitle: Docs\nnavigation:\n  - ${page}\n`,
+        );
+        await writeFile(join(dir, `${page}.md`), `# ${page}\n`);
+        loaders.push(topikWikiLoader({ dir, name: "astro-shared-name" }));
+      }
+      for (const loader of loaders) await loader.load(createMockContext());
+
+      const navigations = await Promise.all(loaders.map((loader) => loader.getNavigation()));
+      expect(navigations).toMatchObject([[{ slug: "alpha" }], [{ slug: "beta" }]]);
+    } finally {
+      await Promise.all(dirs.map((dir) => rm(dir, { recursive: true, force: true })));
+    }
+  });
+
   test("retains compiler-emitted Asset descriptors and resolves rewritten Wiki content", async () => {
     const dir = await mkdtemp(join(tmpdir(), "topik-astro-wiki-assets-"));
     try {

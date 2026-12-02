@@ -14,8 +14,9 @@ import {
 export type { WikiNavNode };
 
 /**
- * Navigation of each loader's last published compilation, by loader name. Astro may run the
- * loader and the pages in different module contexts, so the registry lives on `globalThis`.
+ * Navigation of each loader's last published compilation, by loader kind, directory and name like
+ * the Asset snapshots. Astro may run the loader and the pages in different module contexts, so the
+ * registry lives on `globalThis`.
  */
 const publishedNavigation: Map<string, WikiNavNode[]> = ((
   globalThis as { [key: symbol]: Map<string, WikiNavNode[]> | undefined }
@@ -45,6 +46,7 @@ export function topikWikiLoader(options: TopikWikiOptions): TopikAssetLoader & {
   const resolvedDir = resolve(options.dir);
   const name = requireTopikLoaderName(options.name);
   const assets = options.assets;
+  const navigationKey = JSON.stringify(["wiki", resolvedDir, name]);
 
   const compile = () => loadCompiledWiki(resolvedDir, assets);
   const enhanced = withTopikAssetSnapshot(
@@ -67,7 +69,7 @@ export function topikWikiLoader(options: TopikWikiOptions): TopikAssetLoader & {
             );
             const navigation = wiki?.spec.navigation ?? [];
             const resolvedNavigation = resolveWikiNavigation(navigation);
-            publishedNavigation.set(name, navigation);
+            publishedNavigation.set(navigationKey, navigation);
 
             context.store.clear();
             for (const page of pageResources) {
@@ -104,7 +106,8 @@ export function topikWikiLoader(options: TopikWikiOptions): TopikAssetLoader & {
 
       // The navigation of the entries in the store; compiled only before the first load.
       getNavigation: async () =>
-        publishedNavigation.get(name) ?? (await loadCompiledWiki(resolvedDir, assets)).navigation,
+        publishedNavigation.get(navigationKey) ??
+        (await loadCompiledWiki(resolvedDir, assets)).navigation,
     },
     compile,
     { kind: "wiki", name, sourceRoot: resolvedDir },

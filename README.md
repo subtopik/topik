@@ -28,7 +28,7 @@ editing, storage, publishing, or access control; your application does.
 Validate and compile one document with `@topik/content`:
 
 ```sh
-npm install @topik/content
+npm install @topik/content@alpha
 ```
 
 ```ts
@@ -57,7 +57,7 @@ Compile a directory with a [project manifest](docs/resources/manifest.md) into
 resources with the CLI:
 
 ```sh
-npm install @topik/cli
+npm install @topik/cli@alpha
 npx topik compile ./handbook --validate
 npx topik validate ./handbook/.topik/resources
 ```

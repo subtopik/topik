@@ -232,11 +232,12 @@ server, can read them. [Compiled output](./assets.md#compiled-output) describes
 the output tree.
 
 `topik compile`, `topik lint`, `topik format`, `topik dev` and `topik validate`
-run on Linux, macOS and Windows. Off Linux, the CLI reads project files and
-publishes output with the weaker
-[portable file safety](#source-filesystem-safety) and prints one notice saying
-so. Pass `--file-safety anchored` to refuse instead; the CLI then exits with a
-message naming the Linux requirement.
+run on Linux, macOS and Windows. Off Linux, `compile`, `lint`, `format` and
+`dev` read project files and publish output with the weaker
+[portable file safety](#source-filesystem-safety) and print one notice saying
+so. Pass them `--file-safety anchored` to refuse instead; the CLI then exits
+with a message naming the Linux requirement. `topik validate` reads the files it
+is given by path and takes no `--file-safety` option.
 
 ### Source errors
 

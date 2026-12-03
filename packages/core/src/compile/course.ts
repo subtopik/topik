@@ -210,7 +210,7 @@ export async function discoverCourse(
   try {
     resolveCourseNavigation(context);
   } catch {
-    throw new PublicCompileError("config-invalid", loaded.path);
+    throw new PublicCompileError("config-invalid", options.configFile ?? loaded.path);
   }
   return {
     resources,

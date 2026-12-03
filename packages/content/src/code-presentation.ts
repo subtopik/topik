@@ -211,7 +211,9 @@ export function normalizeCodePresentationOptions(
   rowCount: number,
 ): CodePresentationOptions {
   if (!positive(rowCount) || rowCount > CODE_PRESENTATION_LIMITS.rows)
-    throw new ContentLimitError("Presented code exceeds the 20000 physical row limit");
+    throw new ContentLimitError(
+      `Presented code exceeds the ${CODE_PRESENTATION_LIMITS.rows} physical row limit`,
+    );
   const descriptors = ownRecord(value);
   const result: CodePresentationOptions = {};
   const claimed = new Set<object>();

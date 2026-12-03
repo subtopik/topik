@@ -818,6 +818,23 @@ navigation:
     });
   });
 
+  test("reports a configuration in a subdirectory by the path it was selected with", async () => {
+    await mkdir(join(dir, "docs"));
+    await writeFile(join(dir, "docs", "intro.md"), "# Intro\n");
+    const configFile = "docs/wiki.yaml";
+    const failure = { id: "config-invalid", location: configFile };
+
+    await writeFile(join(dir, configFile), "id: tw\ntitle: Wiki\nnavigation:\n  - 7\n");
+    await expect(compileWiki({ dir, configFile })).rejects.toMatchObject(failure);
+
+    // Two navigation entries that read one source file.
+    await writeFile(
+      join(dir, configFile),
+      "id: tw\ntitle: Wiki\nnavigation:\n  - intro\n  - { type: page, slug: again, source: intro }\n",
+    );
+    await expect(compileWiki({ dir, configFile })).rejects.toMatchObject(failure);
+  });
+
   test("throws when the wiki id is too long for hashed page names", async () => {
     await writeWikiConfig(
       ["id: " + "a".repeat(47), "title: Wiki", "navigation:", "  - intro", ""].join("\n"),

@@ -119,7 +119,7 @@ export async function discoverWiki(
   const pages = config.navigation ? collectPages(config.navigation) : [];
   const pagePaths = [...new Set(pages.map((page) => page.sourcePath))];
   if (pagePaths.length !== pages.length)
-    throw new PublicCompileError("config-invalid", loadedConfig.path);
+    throw new PublicCompileError("config-invalid", options.configFile ?? loadedConfig.path);
   const resolvedFiles = await mapWithConcurrency(pagePaths, PAGE_READ_CONCURRENCY, (pagePath) =>
     readMarkdownSource(dir, pagePath, {
       ambiguous: "wiki-page-ambiguous",

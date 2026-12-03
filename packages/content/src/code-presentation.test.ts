@@ -457,7 +457,10 @@ describe("compact presentation authoring node admission", () => {
       codePresentationProblem(
         node(undefined, { type: "code", value: "\n".repeat(CODE_PRESENTATION_LIMITS.rows) }),
       ),
-    ).toMatchObject({ id: "topik-content-limit" });
+    ).toMatchObject({
+      id: "topik-content-limit",
+      message: "Presented code exceeds the 10000 physical row limit",
+    });
     const make = (offset: number) =>
       Array.from({ length: 1024 }, (_, index) => [index * 2 + offset, index * 2 + offset]);
     expect(

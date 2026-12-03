@@ -959,6 +959,8 @@ function planCourseRepairs(state: PlanState, scope: ReferenceScope): void {
       resolveCourseNavigation(currentContext),
     );
     const previousContext = project.courseContexts[resourceKey(course)];
+    // Most pages share the current or the previous context; resolve each context once.
+    const savedNavigations = new Map([[currentContext, currentNavigation]]);
     for (const page of desired.values()) {
       if (page.type !== "CoursePage" || !currentNavigation.pageByName.has(page.name)) continue;
       const key = resourceKey(page);
@@ -966,7 +968,7 @@ function planCourseRepairs(state: PlanState, scope: ReferenceScope): void {
       const context =
         input.courseReferenceContexts?.[key] ??
         (prior?.type === "CoursePage" ? previousContext : currentContext);
-      const saved = resolveSourceCourseContext(context, course.name, page.name);
+      const saved = resolveSourceCourseContext(context, course.name, page.name, savedNavigations);
       const isNonPageReference = (reference: TopikNavigationReference) =>
         scope.nonPageReference(
           page,

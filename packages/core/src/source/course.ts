@@ -77,6 +77,8 @@ export function resolveSourceCourseContext(
   context: CourseReferenceContext,
   course: string,
   page: string,
+  /** Navigations already resolved, by context object: pages that share a context share one. */
+  resolved?: Map<CourseReferenceContext, ResolvedCourseNavigation>,
 ): ResolvedCourseNavigation {
   if (context.course !== course)
     fail(
@@ -84,15 +86,18 @@ export function resolveSourceCourseContext(
       "Saved reference context belongs to a different Course.",
       `CoursePage/${page}`,
     );
-  let navigation: ResolvedCourseNavigation;
-  try {
-    navigation = resolveCourseNavigation(context);
-  } catch {
-    fail(
-      "reference-context-invalid",
-      "Saved Course reference context is invalid.",
-      `CoursePage/${page}`,
-    );
+  let navigation = resolved?.get(context);
+  if (navigation === undefined) {
+    try {
+      navigation = resolveCourseNavigation(context);
+    } catch {
+      fail(
+        "reference-context-invalid",
+        "Saved Course reference context is invalid.",
+        `CoursePage/${page}`,
+      );
+    }
+    resolved?.set(context, navigation);
   }
   if (!navigation.pageByName.has(page))
     fail(

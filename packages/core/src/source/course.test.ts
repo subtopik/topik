@@ -13,6 +13,7 @@ import {
   type SourceTreeFile,
 } from "./project";
 import { encodeSource, decodeSource, sourceHash } from "./syntax";
+import { resolveSourceCourseContext } from "./course";
 
 const cohort = "a".repeat(64);
 const file = (path: string, text: string): SourceTreeFile => ({
@@ -549,6 +550,28 @@ test("compiled Course references retain identity while source links need their o
       },
     }),
   ).toMatchObject({ ok: false, diagnostics: [{ code: "reference-context-invalid" }] });
+});
+
+test("pages that share a saved Course context share one resolved navigation, each still checked by identity", async () => {
+  const context = (await courseProject()).courseContexts["Course/fundamentals"];
+  const resolved = new Map();
+  const navigation = resolveSourceCourseContext(context, "fundamentals", "intro", resolved);
+  expect(resolveSourceCourseContext(context, "fundamentals", "target", resolved)).toBe(navigation);
+  // An equal context that is another object is resolved on its own.
+  const copy = structuredClone(context);
+  const copied = resolveSourceCourseContext(copy, "fundamentals", "intro", resolved);
+  expect(copied).not.toBe(navigation);
+  expect(copied).toEqual(navigation);
+  expect([...resolved.keys()]).toEqual([context, copy]);
+  // A resolved navigation does not excuse a page or Course the context does not name.
+  expect(() => resolveSourceCourseContext(context, "fundamentals", "missing", resolved)).toThrow(
+    "Saved reference context must contain the same page identity.",
+  );
+  expect(() => resolveSourceCourseContext(context, "another-course", "intro", resolved)).toThrow(
+    "Saved reference context belongs to a different Course.",
+  );
+  // Without a map every call resolves afresh.
+  expect(resolveSourceCourseContext(context, "fundamentals", "intro")).not.toBe(navigation);
 });
 
 test("a Course route change cannot silently give an unresolved saved link a destination or rewrite an unowned referring page", async () => {

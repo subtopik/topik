@@ -197,7 +197,7 @@ are interpolated.
 
 - **Text templates.** Write `t"..."` for `title` on `callout`, `accordion`,
   `card`, `tab`, `step`, and `codeTab`, for `alt` and `caption` on `figure`, or
-  for `title` and `caption` on `video`.
+  for `title` and `caption` on `video` and `youtube`.
 - **Code templates.** Wrap exactly one fenced code block between
   `{% template code %}` and `{% /template code %}`, each on its own block line.
 

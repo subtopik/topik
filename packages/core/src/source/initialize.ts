@@ -291,7 +291,7 @@ function checkUndeclaredConfiguration(file: SourceTreeFile): void {
   try {
     const raw = decodeSource(file.bytes);
     parsed = file.path.endsWith(".json")
-      ? parseStrictTopikJson(raw.replace(/^﻿/u, ""), TOPIK_MANIFEST_LIMITS.maxDepth)
+      ? parseStrictTopikJson(raw.replace(/^\uFEFF/u, ""), TOPIK_MANIFEST_LIMITS.maxDepth)
       : parseSafeConfigurationYaml(raw);
   } catch {
     if (!discovered) return;

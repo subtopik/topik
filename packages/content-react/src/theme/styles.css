@@ -284,10 +284,6 @@
     min-width: 100%;
   }
 
-  .topik-code-block__row[hidden] {
-    display: none;
-  }
-
   .topik-code-block__line-number,
   .topik-code-block__diff-marker {
     flex: none;

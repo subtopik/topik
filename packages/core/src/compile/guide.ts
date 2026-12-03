@@ -369,8 +369,6 @@ function fileToSlug(path: string): string {
   return folder !== "." && LANDING_STEM.test(stem) ? posix.basename(folder) : stem;
 }
 
-export { extractMarkdownTitle as extractTitle } from "./shared";
-
 function mergeTags(collectionTags: readonly string[] = [], guideTags: readonly string[] = []) {
   return [...new Set([...collectionTags, ...guideTags])];
 }

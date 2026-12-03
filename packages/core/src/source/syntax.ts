@@ -151,7 +151,6 @@ export function patchFrontmatterFields(
   return { bytes, edits };
 }
 
-/** All offsets exposed outside the parser are UTF-8 byte offsets in the immutable base. */
 /**
  * The selector segment of a sequence item: Persons, sources and modules by their key, Course
  * module pages by their name, and anything else by position. Undefined for a keyed item whose
@@ -178,6 +177,7 @@ export function sourceSequenceItemIdentity(
   return String(index);
 }
 
+/** All offsets exposed outside the parser are UTF-8 byte offsets in the immutable base. */
 export function inspectSourceSyntax(raw: string, json = false) {
   // Configuration loading accepts a leading BOM; JSON validation excludes only
   // that marker while the YAML syntax parser retains original source positions.

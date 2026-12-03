@@ -192,14 +192,7 @@ function convert(
         append(child);
         continue;
       }
-      let tag: ReturnType<typeof parseTag>;
-      try {
-        tag = parseTag(child.value, options);
-      } catch (error) {
-        if (!(error instanceof TemplateSyntaxError)) throw error;
-        errors.push(location(error.message, child, error.id));
-        continue;
-      }
+      const tag = parseTag(child.value, options);
       // The tokenizer knows the context, including inside foreign node types.
       const phrasing = child.kind === "inline";
       if (tag.kind === "error") {

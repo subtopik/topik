@@ -253,14 +253,13 @@ export function assertValidDocumentResource(resource: SourceResource, location: 
   });
 }
 
-function collectPages(nodes: WikiNavNode[], prefix = ""): { sourcePath: string; route: string }[] {
-  const paths: { sourcePath: string; route: string }[] = [];
+function collectPages(nodes: WikiNavNode[], prefix = ""): { sourcePath: string }[] {
+  const paths: { sourcePath: string }[] = [];
   for (const node of nodes) {
     if (typeof node === "string" || node.type === "page") {
       const routePath = joinWikiPath(prefix, typeof node === "string" ? node : node.slug);
       paths.push({
         sourcePath: typeof node !== "string" && node.source !== undefined ? node.source : routePath,
-        route: pagePathToSlug(routePath),
       });
     } else if ("children" in node) {
       paths.push(...collectPages(node.children, joinWikiPath(prefix, node.slug)));
@@ -401,4 +400,3 @@ function normalizePagePath(pagePath: string): string {
 function pagePathToTitleFallback(pagePath: string): string {
   return normalizePagePath(pagePath).replaceAll("/", "-");
 }
-export { extractMarkdownTitle as extractTitle } from "./shared";

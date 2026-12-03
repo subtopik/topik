@@ -172,7 +172,6 @@ function serializeResolvedContent(node: RenderableTreeNode): string {
   });
 }
 
-/** Task-list markers are read-only checkboxes; name them by their state for assistive technology. */
 /**
  * Mark choices and explanations by their tag, so a question recognizes a custom component in
  * either role without the themed component map's slot wrappers.
@@ -183,6 +182,7 @@ function questionRole(node: ContentTag): { __topikRole?: "choice" | "explanation
   return {};
 }
 
+/** Task-list markers are read-only checkboxes; name them by their state for assistive technology. */
 function taskMarkerLabel(node: ContentTag): { "aria-label"?: string } {
   const { attributes } = node;
   if (

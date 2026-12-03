@@ -51,14 +51,14 @@ export interface NavigationSequenceEdit {
   removals: string[];
 }
 
+/** Largest comparison table built for a list that repeats items, about 4 MB. */
+const MAX_ALIGNMENT_CELLS = 1_000_000;
+
 /**
  * Align a changed navigation list with its source items. Unchanged items keep
  * their syntax; removed items are deleted in place and new items are appended.
  * Returns undefined when the change needs a new item before a retained one.
  */
-/** Largest comparison table built for a list that repeats items, about 4 MB. */
-const MAX_ALIGNMENT_CELLS = 1_000_000;
-
 export function alignNavigation(
   previous: readonly unknown[],
   desired: readonly unknown[],

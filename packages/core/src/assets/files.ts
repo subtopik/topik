@@ -1913,7 +1913,7 @@ const GIT_LFS_POINTER_VERSION =
 export function looksLikeGitLfsPointer(bytes: Uint8Array): boolean {
   if (bytes.byteLength === 0 || bytes.byteLength >= GIT_LFS_POINTER_MAX_BYTES) return false;
   const text = new TextDecoder().decode(bytes);
-  const firstLine = text.replace(/^[﻿\s]+/u, "").split(/\r?\n/u, 1)[0] ?? "";
+  const firstLine = text.replace(/^\s+/u, "").split(/\r?\n/u, 1)[0] ?? "";
   return GIT_LFS_POINTER_VERSION.test(firstLine);
 }
 

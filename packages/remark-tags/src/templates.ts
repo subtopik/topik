@@ -116,8 +116,6 @@ export function writeTextTemplate(template: unknown, code = false): string {
     Object.keys(template).some((key) => key !== "type" && key !== "segments")
   )
     throw new Error("Invalid text template");
-  if (template.segments.length > TAG_LIMITS.treeNodes)
-    throw new Error("Template exceeds the tag tree node limit");
   const result: string[] = [];
   const literal: string[] = [];
   const seen = new Set<object>();

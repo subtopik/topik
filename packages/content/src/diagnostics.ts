@@ -1,14 +1,5 @@
 export type TopikContentDiagnosticLevel = "debug" | "info" | "warning" | "error" | "critical";
 
-export interface ContentValidationIssue {
-  type: string;
-  lines: number[];
-  /** One-based source column when available. */
-  column?: number;
-  location?: { file?: string };
-  error: { id: string; level: TopikContentDiagnosticLevel; message: string };
-}
-
 export interface TopikContentDiagnostic {
   /** Stable diagnostic identifier. */
   id: string;

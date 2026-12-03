@@ -210,8 +210,6 @@ async function compileAssetResourcesWithReader(
   const sourcePaths = new Map<string, string>();
   for (const [resource, source] of Object.entries(input.sourcePathsByResource)) {
     const path = requirePath(source, "Content source path is not portable");
-    if (sourcePaths.has(resource))
-      throw new AssetCompilationError("Content source binding repeats");
     sourcePaths.set(resource, path);
   }
   const contentResources = sourceResources.filter(isContentBearingResource);

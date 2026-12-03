@@ -57,8 +57,9 @@ minimumReleaseAgeExclude:
 
 overrides:
   # Storybook's docgen plugin still requests glob 13; scope the security fix to that development tool.
-  # Remove when the plugin supports glob >=14.0.2 (GHSA-3g3m-2fjr-6pw4, GHSA-g3hv-75wg-m249).
-  "@joshwooding/vite-plugin-react-docgen-typescript>glob": 14.0.3
+  # Remove when the plugin supports glob >=14.0.6
+  # (GHSA-3g3m-2fjr-6pw4, GHSA-g3hv-75wg-m249, GHSA-qxr8-q827-836c).
+  "@joshwooding/vite-plugin-react-docgen-typescript>glob": 14.0.6
   jsdom: 29.1.1
   vite@*: "catalog:"
   vitest@*: "catalog:"

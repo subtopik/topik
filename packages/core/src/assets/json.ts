@@ -222,8 +222,6 @@ export function topikJsonDataProblem(
   }
 }
 
-const pointerToken = (key: string) => key.replaceAll("~", "~0").replaceAll("/", "~1");
-
 function assertSerializable(value: unknown, seen = new Set<object>(), pointer = ""): void {
   // An explicit type lets each call narrow `value` like a throw statement.
   const fail: (message: string) => never = (message) => {
@@ -285,7 +283,7 @@ function assertSerializable(value: unknown, seen = new Set<object>(), pointer = 
       ) {
         fail("topik-json-v1 requires enumerable own data properties with defined values");
       }
-      assertSerializable(descriptor.value, seen, `${pointer}/${pointerToken(key)}`);
+      assertSerializable(descriptor.value, seen, `${pointer}/${escapePointer(key)}`);
     }
   }
   seen.delete(value);

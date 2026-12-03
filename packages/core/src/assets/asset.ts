@@ -290,11 +290,9 @@ export function generateAutomaticAssetName(
   if (!namespace.ok) return { ok: false, diagnostics: namespace.diagnostics };
   const path = validateTopikPath(options.manifestRelativePath);
   if (!path.ok) return { ok: false, diagnostics: path.diagnostics };
-  const input = new Uint8Array(
-    encoder.encode(namespace.value).byteLength + 1 + encoder.encode(path.value.path).byteLength,
-  );
   const namespaceBytes = encoder.encode(namespace.value);
   const pathBytes = encoder.encode(path.value.path);
+  const input = new Uint8Array(namespaceBytes.byteLength + 1 + pathBytes.byteLength);
   input.set(namespaceBytes, 0);
   input[namespaceBytes.byteLength] = 0;
   input.set(pathBytes, namespaceBytes.byteLength + 1);

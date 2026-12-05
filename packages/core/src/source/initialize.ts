@@ -622,11 +622,14 @@ function planCourseSource(draft: InitializationDraft): Record<string, unknown> {
   }
   const context = sourceCourseContext(expected, course, paths, directory);
   const current = resolveCourseNavigation(context);
+  // Pages without a context of their own share this one; resolve each context once.
+  const savedNavigations = new Map([[context, current]]);
   for (const page of pages) {
     const saved = resolveSourceCourseContext(
       input.courseReferenceContexts?.[`CoursePage/${page.name}`] ?? context,
       course.name,
       page.name,
+      savedNavigations,
     );
     transportCourseReferences(page, saved, current, draft.derivedRepairs, (href) =>
       transportOtherReference(

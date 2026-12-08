@@ -9,7 +9,7 @@ const MANIFEST_GUIDE_URL = "https://github.com/subtopik/topik/blob/main/docs/res
 
 const mintlify = command({
   name: "mintlify",
-  desc: "Convert supported Mintlify components to Topik content directives",
+  desc: "Convert supported Mintlify components to Topik content tags",
   options: {
     dir: positional("path")
       .desc("Path to the Mintlify content directory, or to a single .md or .mdx file")

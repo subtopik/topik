@@ -1,15 +1,10 @@
-import { tagOptions } from "./tag-options.js";
+import { tagDeclarations, tagOptions } from "./tag-options.js";
 import type { Node } from "mdast";
 import type { AuthoredAttributeValue, ContentDocument, Diagnostic, TreeNode } from "./model.js";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { frontmatter } from "micromark-extension-frontmatter";
 import { frontmatterFromMarkdown } from "mdast-util-frontmatter";
-import {
-  tagFromMarkdown,
-  tagSyntax,
-  TagSyntaxError,
-  type TagDeclarations,
-} from "@topik/remark-tags";
+import { tagFromMarkdown, tagSyntax, TagSyntaxError } from "@topik/remark-tags";
 import { gfmSyntax, gfmFromMarkdown } from "./gfm.js";
 import { headingIdFromMarkdown, headingIdSyntax } from "./heading-ids.js";
 import { parseExpression } from "./expressions.js";
@@ -31,12 +26,6 @@ import {
   codePresentationChildRows,
   parseCodePresentationMetadata,
 } from "./code-presentation.js";
-
-function declarations(registry: Registry): TagDeclarations {
-  return Object.fromEntries(
-    Object.entries(registry).map(([name, definition]) => [name, { kind: definition.kind }]),
-  );
-}
 
 export function convertTags(
   root: TreeNode,
@@ -181,11 +170,12 @@ export function parseDocumentTree(
     const normalized = normalizeLineEndings(source);
     const rawHeaders = new WeakMap<Node, string>();
     const syntaxOptions = { ...tagOptions(registry), fencedCodeHeaders: rawHeaders };
+    const declarations = tagDeclarations(registry);
     tree = fromMarkdown(normalized.source, {
       extensions: [
         frontmatter(),
         ...gfmSyntax(),
-        tagSyntax(declarations(registry), syntaxOptions),
+        tagSyntax(declarations, syntaxOptions),
         headingIdSyntax(),
         parserLimitSyntax(normalized.source),
       ],
@@ -200,7 +190,7 @@ export function parseDocumentTree(
         },
         ...gfmFromMarkdown(),
         frontmatterFromMarkdown(),
-        tagFromMarkdown(declarations(registry), syntaxOptions),
+        tagFromMarkdown(declarations, syntaxOptions),
         {
           transforms: [
             (root) => {

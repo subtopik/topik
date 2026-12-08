@@ -322,6 +322,26 @@ describe("active-content sniff boundary", () => {
     },
   );
 
+  test.each([
+    ["a cut-off lead byte", [0x80, 0x80, 0xe2]],
+    ["a lead byte after control bytes", [0x80, 0x01, 0x02, 0xc3]],
+    ["a lead byte that cannot be completed", [0xff, 0x01, 0xe2, 0x28, 0x28]],
+  ])("keeps opaque bytes that end in %s downloadable", (_name, bytes) => {
+    expect(sniffPortableMediaType(Uint8Array.from(bytes))).toBe("application/octet-stream");
+    const window = new Uint8Array(64 * 1024 + 2);
+    window.fill(0x80);
+    window.set(bytes.slice(0, 3), 64 * 1024 - 3);
+    expect(sniffPortableMediaType(window)).toBe("application/octet-stream");
+  });
+
+  test.each(["<script>alert(1)</script>", "  <svg", "plain text"])(
+    "fails closed for %j cut off inside a UTF-8 sequence",
+    (text) => {
+      const bytes = Buffer.concat([Buffer.from(text), Buffer.from([0xe2, 0x80])]);
+      expect(sniffPortableMediaType(bytes)).toBe(TOPIK_UNRESOLVED_ACTIVE_CONTENT_TYPE);
+    },
+  );
+
   test("keeps bounded opaque bytes downloadable", () => {
     expect(sniffPortableMediaType(new TextEncoder().encode("ordinary opaque bytes"))).toBe(
       "application/octet-stream",

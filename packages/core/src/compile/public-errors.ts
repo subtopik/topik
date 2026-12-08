@@ -51,7 +51,7 @@ const PUBLIC_COMPILE_ERROR_REASONS = {
   "git-submodule":
     "The file is inside a Git submodule or nested Git worktree; compile that checkout separately.",
   "git-evidence-unavailable":
-    "The file is inside a Git worktree, but Git could not confirm it is a plain unfiltered file; check that Git is installed in one of the trusted locations for this platform and that the worktree is intact.",
+    'The file is inside a Git worktree, but Git could not confirm it is a plain unfiltered file; check that Git is installed in one of the trusted locations for this platform, listed under "Inside a Git checkout" in the manifest documentation, and that the worktree is intact.',
   "git-repository-untrusted":
     "The file is inside a Git worktree owned by another user, which Git refuses to inspect; compile as the owner of the worktree or add it to Git's safe.directory setting.",
   "platform-unsupported":

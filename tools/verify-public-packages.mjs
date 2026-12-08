@@ -26,7 +26,8 @@ const cliPackageRoot = join(root, "packages", "cli");
 // same installed artifacts on an older public runtime without loading Vitest.
 const { values } = parseArgs({ options: { "runtime-node": { type: "string" } } });
 const runtimeNodes = [...new Set([process.execPath, values["runtime-node"]].filter(Boolean))];
-const temporary = mkdtempSync(join(tmpdir(), "topik-public-packages-"));
+// Consumers compare their own URL, which Node resolves, with the path they were started by.
+const temporary = realpathSync(mkdtempSync(join(tmpdir(), "topik-public-packages-")));
 
 try {
   const consumer = join(temporary, "consumer");

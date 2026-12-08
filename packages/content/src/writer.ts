@@ -1,4 +1,4 @@
-import { tagOptions } from "./tag-options.js";
+import { tagDeclarations, tagOptions } from "./tag-options.js";
 import type { Blockquote, Nodes, Root, ThematicBreak } from "mdast";
 import { defaultHandlers, toMarkdown, type Handle } from "mdast-util-to-markdown";
 import { frontmatterToMarkdown } from "mdast-util-frontmatter";
@@ -427,12 +427,7 @@ function writeMarkdown(tree: Root, registry: Registry, pinMarks: boolean): strin
       gfmToMarkdown(),
       markWriterExtension(tree as TreeNode, { pin: pinMarks }),
       frontmatterToMarkdown(),
-      tagToMarkdown(
-        Object.fromEntries(
-          Object.entries(registry).map(([name, definition]) => [name, { kind: definition.kind }]),
-        ),
-        tagOptions(registry),
-      ),
+      tagToMarkdown(tagDeclarations(registry), tagOptions(registry)),
       codeWriterExtension(),
       codePresentationWriterExtension(),
       resourceWriterExtension(),

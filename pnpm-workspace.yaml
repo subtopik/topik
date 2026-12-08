@@ -52,9 +52,6 @@ catalog:
 
 catalogMode: prefer
 
-minimumReleaseAgeExclude:
-  - mdast-util-directive@3.2.0
-
 overrides:
   # Storybook's docgen plugin still requests glob 13; scope the security fix to that development tool.
   # Remove when the plugin supports glob >=14.0.6

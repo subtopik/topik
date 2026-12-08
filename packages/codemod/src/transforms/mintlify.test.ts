@@ -525,6 +525,17 @@ describe("indented Mintlify bodies", () => {
     );
   });
 
+  test.each(["    ", "\t", "  \t  "])(
+    "drops %j between an opening tag and its same-line body",
+    (indent) => {
+      const output = converted(`<Note>${indent}Hi</Note>\n`);
+      expect(output).toBe('{% callout variant="info" %}\nHi\n{% /callout %}\n');
+      expect(parseTopikContent(output).children[0]).toMatchObject({
+        children: [{ type: "paragraph" }],
+      });
+    },
+  );
+
   test("leaves indented top-level tags that Markdown reads as code untouched", () => {
     const literal = "    <Note>\n      Example.\n    </Note>\n";
     expect(transformMintlify(literal)).toEqual({ content: literal, warnings: [], changed: false });

@@ -22,12 +22,13 @@ export function collectMetadataEdits(
   ) {
     const before = previous as Record<string, unknown>;
     const after = desired as Record<string, unknown>;
+    // A key on one side only must read as absent on the other, not as an inherited member.
     for (const key of new Set([...Object.keys(before), ...Object.keys(after)]))
       collectMetadataEdits(
         updates,
         `${selector}/${encodeURIComponent(key)}`,
-        before[key],
-        after[key],
+        Object.hasOwn(before, key) ? before[key] : undefined,
+        Object.hasOwn(after, key) ? after[key] : undefined,
       );
   } else updates[selector] = desired;
 }

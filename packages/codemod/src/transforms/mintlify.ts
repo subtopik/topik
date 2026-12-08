@@ -13,7 +13,7 @@ import {
 import { parserLimitSyntax } from "../../../content/src/parser-limits.js";
 import { gfmFromMarkdown, gfmSyntax } from "../../../content/src/gfm.js";
 import { headingIdSyntax } from "../../../content/src/heading-ids.js";
-import { tagOptions } from "../../../content/src/tag-options.js";
+import { tagDeclarations, tagOptions } from "../../../content/src/tag-options.js";
 import { tagSyntax } from "../../../remark-tags/src/syntax.js";
 import { frontmatterEnd } from "./frontmatter";
 import { jsxBoundarySyntax } from "./jsx-boundaries";
@@ -158,10 +158,7 @@ function parseSource(source: string, bomLength: number, mdx: boolean): SourceTre
     extensions: [
       frontmatter(),
       ...gfmSyntax(),
-      tagSyntax(
-        Object.fromEntries(Object.entries(components).map(([name, { kind }]) => [name, { kind }])),
-        tagOptions(components),
-      ),
+      tagSyntax(tagDeclarations(components), tagOptions(components)),
       headingIdSyntax(),
       jsxBoundarySyntax(BLOCK_COMPONENT_NAMES),
       { disable: { null: mdx ? ["htmlFlow", "codeIndented"] : ["htmlFlow"] } },

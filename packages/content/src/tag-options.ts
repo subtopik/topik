@@ -1,4 +1,4 @@
-import type { TagSyntaxOptions } from "@topik/remark-tags";
+import type { TagDeclarations, TagSyntaxOptions } from "@topik/remark-tags";
 import type { Registry } from "./registry.js";
 
 /** Parser and writer share the exact registry attribute admission. */
@@ -14,4 +14,11 @@ export function tagOptions(registry: Registry): TagSyntaxOptions {
       ]),
     ),
   };
+}
+
+/** Parser and writer declare the same registry tags to the tag syntax. */
+export function tagDeclarations(registry: Registry): TagDeclarations {
+  return Object.fromEntries(
+    Object.entries(registry).map(([name, definition]) => [name, { kind: definition.kind }]),
+  );
 }

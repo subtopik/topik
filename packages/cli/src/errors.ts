@@ -25,7 +25,7 @@ const PUBLIC_CLI_ERROR_MESSAGES = Object.freeze({
     "Compilation output cannot equal or contain the source directory. Choose a different output directory.",
   "compilation-output-not-owned":
     "Existing compilation output is populated but is not recognized as owned. Choose a new or empty output directory.",
-  "compilation-output-empty": "Compilation output directory must not be empty.",
+  "compilation-output-empty": "--out-dir must not be an empty string.",
   "compilation-output-scope-unproven":
     "Compilation output path could not be resolved to prove it is outside the source directory.",
   "compilation-output-unsafe":

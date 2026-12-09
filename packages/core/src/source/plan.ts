@@ -179,9 +179,17 @@ function resourceMap(resources: readonly Resource[]): Map<string, Resource> {
     block("identity-ambiguous", "Resource identities must be unique.");
   return map;
 }
-export function canonicalResource(resource: Resource): string {
+/** Authored content and its formatted spelling, kept to compare a second Resource. */
+interface FormattedContent {
+  source: string;
+  formatted: string;
+}
+function canonicalize(
+  resource: Resource,
+  reuse?: FormattedContent,
+): { text: string; content?: FormattedContent } {
   if (resource.type !== "Guide" && resource.type !== "WikiPage" && resource.type !== "CoursePage")
-    return serializeTopikJson(resource);
+    return { text: serializeTopikJson(resource) };
   const content = resource.spec.content;
   if (content.format !== "topik")
     block(
@@ -189,20 +197,34 @@ export function canonicalResource(resource: Resource): string {
       "Source writing requires unevaluated Topik authoring content.",
       resourceKey(resource),
     );
-  const formatted = formatTopikContent(content.value, { allowCompiledAssetReferences: true });
-  if (!formatted.ok)
-    block(
-      "content-unrepresentable",
-      "Content cannot be written without changing its meaning.",
-      resourceKey(resource),
-    );
-  return serializeTopikJson({
-    ...resource,
-    spec: { ...resource.spec, content: { ...content, value: formatted.formatted } },
-  });
+  let formatted: string;
+  if (reuse?.source === content.value) formatted = reuse.formatted;
+  else {
+    const result = formatTopikContent(content.value, { allowCompiledAssetReferences: true });
+    if (!result.ok)
+      block(
+        "content-unrepresentable",
+        "Content cannot be written without changing its meaning.",
+        resourceKey(resource),
+      );
+    formatted = result.formatted;
+  }
+  return {
+    text: serializeTopikJson({
+      ...resource,
+      spec: { ...resource.spec, content: { ...content, value: formatted } },
+    }),
+    content: { source: content.value, formatted },
+  };
 }
-const sameResource = (a: Resource, b: Resource): boolean =>
-  canonicalResource(a) === canonicalResource(b);
+export function canonicalResource(resource: Resource): string {
+  return canonicalize(resource).text;
+}
+/** Unchanged content is the common case, so the second side reuses the first side's formatting. */
+function sameResource(a: Resource, b: Resource): boolean {
+  const left = canonicalize(a);
+  return left.text === canonicalize(b, left.content).text;
+}
 
 function hasSourceContextReferences(
   page: WritableDocument,

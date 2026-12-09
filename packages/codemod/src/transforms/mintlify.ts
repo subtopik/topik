@@ -404,7 +404,11 @@ function convert(
         false,
       );
     }
-    if (source[end] !== "\n" && source[end] !== "\r") emit(eolAt(end), end, false);
+    if (source[end] !== "\n" && source[end] !== "\r") {
+      emit(eolAt(end), end, false);
+      // The rest of the line now starts a line: its indentation must not make it code.
+      while (source[end] === " " || source[end] === "\t") end++;
+    }
     cursor = end;
   }
   const unclosed = openTags.pop();

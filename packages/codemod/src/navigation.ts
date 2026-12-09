@@ -109,7 +109,7 @@ class Converter {
     return undefined;
   }
 
-  /** Children of a navigation object, tab, dropdown or anchor, in key order. */
+  /** Children of a navigation object, tab or dropdown, in key order. */
   container(
     value: JsonObject,
     path: string,

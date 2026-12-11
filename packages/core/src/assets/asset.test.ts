@@ -342,6 +342,15 @@ describe("active-content sniff boundary", () => {
     },
   );
 
+  test("classifies a lead byte at the inspection boundary that cannot be completed", () => {
+    const window = new Uint8Array(64 * 1024 + 2);
+    window.fill(0x20);
+    window.set([0xe2, 0x28, 0x28], 64 * 1024 - 1);
+    expect(sniffPortableMediaType(window)).toBe(TOPIK_UNRESOLVED_ACTIVE_CONTENT_TYPE);
+    window[100] = 0xff;
+    expect(sniffPortableMediaType(window)).toBe("application/octet-stream");
+  });
+
   test("keeps bounded opaque bytes downloadable", () => {
     expect(sniffPortableMediaType(new TextEncoder().encode("ordinary opaque bytes"))).toBe(
       "application/octet-stream",

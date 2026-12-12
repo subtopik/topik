@@ -36,21 +36,32 @@ export function browserOpenCommand(
 }
 
 /**
- * Open a URL in the default browser without waiting for it. Returns false when the opener
- * cannot start, for example without a desktop session, so the caller can point to the URL.
+ * Open a URL in the default browser without blocking the caller for long. Resolves false when
+ * the opener cannot start or exits with an error, for example `xdg-open` without a browser, so
+ * the caller can point to the URL. An opener still running after `settleMs` counts as opened.
  */
-export function openBrowser(url: string): Promise<boolean> {
-  const { command, args } = browserOpenCommand(url);
+export function openBrowser(
+  url: string,
+  options: { opener?: { command: string; args: string[] }; settleMs?: number } = {},
+): Promise<boolean> {
+  const { command, args } = options.opener ?? browserOpenCommand(url);
   return new Promise((resolveOpened) => {
+    let settled = false;
+    const settle = (opened: boolean) => {
+      if (settled) return;
+      settled = true;
+      resolveOpened(opened);
+    };
     try {
       const child = spawn(command, args, { detached: true, stdio: "ignore" });
-      child.once("error", () => resolveOpened(false));
+      child.once("error", () => settle(false));
+      child.once("exit", (code) => settle(code === 0));
       child.once("spawn", () => {
         child.unref();
-        resolveOpened(true);
+        setTimeout(() => settle(true), options.settleMs ?? 3000).unref();
       });
     } catch {
-      resolveOpened(false);
+      settle(false);
     }
   });
 }

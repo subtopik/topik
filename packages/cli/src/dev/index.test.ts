@@ -8,7 +8,11 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/tes
 import { createServer } from "node:net";
 import { PORTABLE_READS_NOTICE } from "../file-safety";
 import { formatPublicCliError } from "../errors";
+import { PassThrough } from "node:stream";
 import {
+  editorConnectUrl,
+  formatDevBanner,
+  installShortcuts,
   installShutdownHandlers,
   parseDevPort,
   startDevServer,
@@ -190,6 +194,50 @@ describe("dev command", () => {
     expect(defaultOrigin.status).toBe(403);
   });
 
+  test("accepts several comma-separated browser origins", async () => {
+    const customOrigin = "http://localhost:5173";
+    const port = await start({ allowOrigin: `${WRITE_ORIGIN}, ${customOrigin}/,${WRITE_ORIGIN}` });
+    expect(runningServer!.allowedOrigins).toEqual([WRITE_ORIGIN, customOrigin]);
+
+    for (const origin of [WRITE_ORIGIN, customOrigin]) {
+      const allowed = await fetch(`http://127.0.0.1:${port}/resources`, {
+        headers: { Origin: origin },
+      });
+      expect(allowed.status).toBe(200);
+      expect(allowed.headers.get("access-control-allow-origin")).toBe(origin);
+    }
+
+    const other = await fetch(`http://127.0.0.1:${port}/resources`, {
+      headers: { Origin: "https://attacker.example" },
+    });
+    expect(other.status).toBe(403);
+    expect(other.headers.get("access-control-allow-origin")).toBeNull();
+  });
+
+  test("GET / points a person to the editor", async () => {
+    const port = await start({ allowOrigin: `${WRITE_ORIGIN},http://localhost:5173` });
+
+    const page = await requestServer(port, {
+      host: `localhost:${port}`,
+      path: "/",
+      fetchSite: "none",
+    });
+    expect(page.status).toBe(200);
+    expect(page.headers["content-type"]).toBe("text/plain; charset=utf-8");
+    expect(page.headers["cache-control"]).toBe("no-store");
+    expect(page.body).toContain(`${WRITE_ORIGIN}/connect#port=${port}\n`);
+    expect(page.body).toContain(`http://localhost:5173/connect#port=${port}\n`);
+
+    const foreignHost = await requestServer(port, { host: `evil.example:${port}`, path: "/" });
+    expect(foreignHost.status).toBe(403);
+    const crossSite = await requestServer(port, {
+      host: `localhost:${port}`,
+      path: "/",
+      fetchSite: "cross-site",
+    });
+    expect(crossSite.status).toBe(403);
+  });
+
   test("maps an occupied port to a public error without the system message", async () => {
     const blocker = createServer();
     await new Promise<void>((resolveListening) => blocker.listen(0, "127.0.0.1", resolveListening));
@@ -214,6 +262,11 @@ describe("dev command", () => {
     await expect(
       startDevServer({ dir, port: 0, allowOrigin: "https://write.example.com/path" }),
     ).rejects.toThrow("Browser origin configuration is invalid");
+    for (const allowOrigin of ["", `${WRITE_ORIGIN},`, `${WRITE_ORIGIN},,http://localhost:5173`]) {
+      await expect(startDevServer({ dir, port: 0, allowOrigin })).rejects.toThrow(
+        "Browser origin configuration is invalid",
+      );
+    }
   });
 
   test("keeps config bytes and machine paths out of CLI dev output", async () => {
@@ -803,7 +856,7 @@ describe("installShutdownHandlers", () => {
     async (signal) => {
       const close = vi.fn(() => Promise.resolve());
       const exited = new Promise<number>((resolveExit) => {
-        const uninstall = installShutdownHandlers({ close }, (code) => {
+        const { uninstall } = installShutdownHandlers({ close }, (code) => {
           uninstall();
           resolveExit(code);
         });
@@ -823,7 +876,7 @@ describe("installShutdownHandlers", () => {
     try {
       const close = vi.fn(() => Promise.reject(new Error(`close failed at /tmp/${sentinel}`)));
       const exited = new Promise<number>((resolveExit) => {
-        const uninstall = installShutdownHandlers({ close }, (code) => {
+        const { uninstall } = installShutdownHandlers({ close }, (code) => {
           uninstall();
           resolveExit(code);
         });
@@ -837,6 +890,57 @@ describe("installShutdownHandlers", () => {
     } finally {
       process.off("unhandledRejection", unhandled);
       vi.restoreAllMocks();
+    }
+  });
+});
+
+describe("startup banner", () => {
+  test("links each allowed origin's editor and names the loopback server", () => {
+    vi.stubEnv("NO_COLOR", "1");
+    try {
+      const banner = formatDevBanner({
+        port: 50001,
+        allowedOrigins: [WRITE_ORIGIN, "https://topik.corp.example"],
+        interactive: false,
+      });
+      expect(banner).toContain("Open in editor:  https://write.subtopik.com/connect#port=50001\n");
+      expect(banner).toContain("Open in editor:  https://topik.corp.example/connect#port=50001\n");
+      expect(banner).toContain("Preview server:  http://127.0.0.1:50001 (this machine only)\n");
+      expect(banner).not.toContain("press o");
+      expect(banner).not.toContain("\u001b[");
+
+      expect(
+        formatDevBanner({ port: 50001, allowedOrigins: [WRITE_ORIGIN], interactive: true }),
+      ).toContain("press o + enter to open the editor, q + enter to quit");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  test("puts the port in the fragment of the connect URL", () => {
+    const url = new URL(editorConnectUrl(WRITE_ORIGIN, 4321));
+    expect(url.origin).toBe(WRITE_ORIGIN);
+    expect(url.pathname).toBe("/connect");
+    expect(url.search).toBe("");
+    expect(url.hash).toBe("#port=4321");
+  });
+});
+
+describe("installShortcuts", () => {
+  test("runs one command per line and ignores other input", async () => {
+    const input = new PassThrough();
+    const onOpen = vi.fn();
+    const onQuit = vi.fn();
+    const onHelp = vi.fn();
+    const close = installShortcuts({ input, onOpen, onQuit, onHelp });
+    try {
+      input.write("o\n O \nh\nopen\n\nq\n");
+      await new Promise((resolveTick) => setImmediate(resolveTick));
+      expect(onOpen).toHaveBeenCalledTimes(2);
+      expect(onHelp).toHaveBeenCalledTimes(1);
+      expect(onQuit).toHaveBeenCalledTimes(1);
+    } finally {
+      close();
     }
   });
 });

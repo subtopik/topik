@@ -234,7 +234,7 @@ describe.skipIf(!existsSync(builtCli) && !inCI)("built topik binary", () => {
         await new Promise<void>((resolveListening, reject) => {
           child.stdout.on("data", (chunk: Buffer) => {
             stdout += chunk.toString();
-            if (stdout.includes("Dev server listening on http://localhost:")) resolveListening();
+            if (stdout.includes("Preview server:")) resolveListening();
           });
           child.on("exit", (code) => reject(new Error(`dev exited with ${code}: ${stderr}`)));
         });

@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { stripVTControlCharacters } from "node:util";
 import { once } from "node:events";
 import { TOPIK_PREVIEW_PROTOCOL } from "@topik/core/preview";
 
@@ -91,7 +92,9 @@ const origin = await new Promise((resolve, reject) => {
   const timeout = setTimeout(() => reject(new Error(`CLI did not start: ${output}`)), 15000);
   cli.stdout.on("data", (chunk) => {
     output += chunk;
-    const match = /Dev server listening on http:\/\/localhost:(\d+)/u.exec(output);
+    // The banner may be styled when the environment forces color, so match its plain text.
+    const plain = stripVTControlCharacters(output);
+    const match = /Preview server:\s+http:\/\/127\.0\.0\.1:(\d+)/u.exec(plain);
     if (match) {
       clearTimeout(timeout);
       resolve(`http://127.0.0.1:${match[1]}`);

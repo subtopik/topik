@@ -22,12 +22,14 @@ field, so a client orders Courses by their [lists](#course-order), and the
 ## Transport
 
 The CLI binds to `127.0.0.1`. Every endpoint requires a loopback `Host` header and
-refuses a browser `Origin` other than the allowed one.
-`topik dev --allow-origin <origin>` selects one exact browser origin; the default
-is `https://write.subtopik.com`.
+refuses a browser `Origin` other than the allowed ones.
+`topik dev --allow-origin <origins>` selects exact browser origins, separated by
+commas; the default is `https://write.subtopik.com`. A response to an allowed
+origin carries that origin in `Access-Control-Allow-Origin`.
 
 | Endpoint              | Returns                                                                                       |
 | --------------------- | --------------------------------------------------------------------------------------------- |
+| `GET /`               | Plain text for a person who opens the server address, with the editor links described below   |
 | `GET /health`         | `status`, the running CLI `version`, `sessionId`, and `capabilities: ["topik-preview/2"]`     |
 | `GET /resources`      | The current `PreviewState` envelope. The response is not cached.                              |
 | `GET /events`         | A server-sent event stream of `preview-state` events, each carrying a complete `PreviewState` |
@@ -40,6 +42,23 @@ complete state supersedes older ones.
 
 On macOS and Windows the dev server reads sources with the weaker portable file
 safety and prints one notice; `--file-safety anchored` requires Linux.
+
+### Editor link
+
+At startup `topik dev` prints one link for each allowed origin, and `GET /` lists
+the same links:
+
+```text
+<origin>/connect#port=<port>
+```
+
+`<port>` is the decimal port the server listens on. The fragment, without its
+leading `#`, is form-encoded like a query string, so `URLSearchParams` reads it.
+The browser does not send a fragment to the editor's server. An editor that serves
+`/connect` reads `port` from the fragment, connects to
+`http://127.0.0.1:<port>`, and then negotiates the capability with `GET /health`
+as described above. Later versions may add parameters to the fragment, so an
+editor ignores parameters it does not know.
 
 ## Preview state
 

@@ -91,7 +91,7 @@ const origin = await new Promise((resolve, reject) => {
   const timeout = setTimeout(() => reject(new Error(`CLI did not start: ${output}`)), 15000);
   cli.stdout.on("data", (chunk) => {
     output += chunk;
-    const match = /Dev server listening on http:\/\/localhost:(\d+)/u.exec(output);
+    const match = /Preview server:\s+http:\/\/127\.0\.0\.1:(\d+)/u.exec(output);
     if (match) {
       clearTimeout(timeout);
       resolve(`http://127.0.0.1:${match[1]}`);

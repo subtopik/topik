@@ -27,15 +27,15 @@ npx topik validate ./handbook/.topik/resources
 npx topik dev ./handbook
 ```
 
-| Command    | Purpose                                                                                                                                 |
-| ---------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `init`     | Create a minimal wiki project: `.topik.yaml`, `wiki.yaml`, `index.md` and `AGENTS.md` (`--namespace`).                                  |
-| `migrate`  | Update the Topik section of `AGENTS.md` to the installed CLI version.                                                                   |
-| `format`   | Format Topik Markdown files in place (`--check`, `--file-safety`).                                                                      |
-| `compile`  | Compile project content into resource files (`--out-dir`/`-o`, `--format`/`-f`, `--dry-run`, `--validate`, `--links`, `--file-safety`). |
-| `lint`     | Check source content without writing compiled resources (`--links`, `--json`, `--file-safety`).                                         |
-| `validate` | Validate a resource file, directory, or compile output in JSON, JSONL, or YAML against the schemas (`--graph`, `--content`, `--json`).  |
-| `dev`      | Start a development server that watches for content changes (`--port`/`-p`, `--allow-origin`, `--links`, `--file-safety`).              |
+| Command    | Purpose                                                                                                                                           |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `init`     | Create a minimal wiki project: `.topik.yaml`, `wiki.yaml`, `index.md` and `AGENTS.md` (`--namespace`).                                            |
+| `migrate`  | Update the Topik section of `AGENTS.md` to the installed CLI version.                                                                             |
+| `format`   | Format Topik Markdown files in place (`--check`, `--file-safety`).                                                                                |
+| `compile`  | Compile project content into resource files (`--out-dir`/`-o`, `--format`/`-f`, `--dry-run`, `--validate`, `--links`, `--file-safety`).           |
+| `lint`     | Check source content without writing compiled resources (`--links`, `--json`, `--file-safety`).                                                   |
+| `validate` | Validate a resource file, directory, or compile output in JSON, JSONL, or YAML against the schemas (`--graph`, `--content`, `--json`).            |
+| `dev`      | Start a development server on 127.0.0.1 that watches for content changes (`--port`/`-p`, `--allow-origin`, `--open`, `--links`, `--file-safety`). |
 
 Every command runs on any platform;
 [File safety](#file-safety-on-macos-and-windows) describes how Linux differs from
@@ -206,9 +206,18 @@ documents the checks and the shape of the JSON report.
 ## Preview while you write
 
 `topik dev [dir]` starts a development server that watches the project for content
-changes. It listens on `127.0.0.1` port `50001`; `--port` sets another port. It
-accepts browser connections from `https://write.subtopik.com` unless
-`--allow-origin` names another origin.
+changes. It listens on `127.0.0.1` port `50001` only, so other machines cannot
+reach it; `--port` sets another port. It accepts browser connections from
+`https://write.subtopik.com` unless `--allow-origin` names other origins,
+separated by commas, for example a self-hosted editor:
+
+```sh
+npx topik dev ./handbook --allow-origin https://topik.corp.example
+```
+
+At startup it prints an `Open in editor` link for each allowed origin. `--open`
+opens the first one in the default browser. In a terminal, type `o` and Enter to
+open the editor, or `q` and Enter to stop the server.
 
 ## File safety on macOS and Windows
 

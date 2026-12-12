@@ -1,7 +1,9 @@
 import { stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { resolve } from "node:path";
-import { command, positional, string } from "@drizzle-team/brocli";
+import { createInterface } from "node:readline";
+import type { Readable } from "node:stream";
+import { boolean, command, positional, string } from "@drizzle-team/brocli";
 import {
   CompileError,
   DEFAULT_FILE_SAFETY,
@@ -20,6 +22,7 @@ import { version } from "../../package.json";
 import { printDiagnostics, printPreviewWarnings } from "../diagnostics";
 import { formatPublicCliError, PublicCliError, withProjectPlatformRequirement } from "../errors";
 import { fileSafetyOption, notePortableReads } from "../file-safety";
+import { isInteractive, openBrowser, style } from "../terminal";
 
 const DEV_HOST = "127.0.0.1";
 const DEFAULT_ALLOWED_ORIGIN = "https://write.subtopik.com";
@@ -135,6 +138,27 @@ function normalizeAllowedOrigin(value: string): string {
   return url.origin;
 }
 
+/**
+ * Parse `--allow-origin`: one origin, or several separated by commas. Each must be an exact
+ * HTTP(S) origin; duplicates collapse and an empty entry is refused.
+ */
+function normalizeAllowedOrigins(value: string): string[] {
+  const origins = value.split(",").map((entry) => {
+    const trimmed = entry.trim();
+    if (trimmed === "") throw new PublicCliError("browser-origin-invalid");
+    return normalizeAllowedOrigin(trimmed);
+  });
+  return [...new Set(origins)];
+}
+
+/**
+ * The editor page that connects to this server. The port travels in the URL fragment, which
+ * the browser never sends to the editor's server.
+ */
+export function editorConnectUrl(origin: string, port: number): string {
+  return `${origin}/connect#port=${port}`;
+}
+
 function isAllowedHost(host: string | undefined, port: number): boolean {
   if (!host) return false;
 
@@ -157,9 +181,12 @@ function isLoopbackAddress(address: string): boolean {
   return address === "127.0.0.1" || address === "::1";
 }
 
-function getCorsHeaders(origin: string | undefined, allowedOrigin: string): Record<string, string> {
-  return origin === allowedOrigin
-    ? { "Access-Control-Allow-Origin": allowedOrigin, Vary: REQUEST_VARY_HEADERS }
+function getCorsHeaders(
+  origin: string | undefined,
+  allowedOrigins: readonly string[],
+): Record<string, string> {
+  return origin !== undefined && allowedOrigins.includes(origin)
+    ? { "Access-Control-Allow-Origin": origin, Vary: REQUEST_VARY_HEADERS }
     : { Vary: REQUEST_VARY_HEADERS };
 }
 
@@ -168,7 +195,30 @@ function rejectRequest(res: ServerResponse) {
   res.end("Forbidden");
 }
 
-function createRequestHandler(watcher: Watcher, getPort: () => number, allowedOrigin: string) {
+/** Plain-text answer for a person who opens the server address itself. */
+function handleRoot(
+  res: ServerResponse,
+  port: number,
+  allowedOrigins: readonly string[],
+  corsHeaders: Record<string, string>,
+) {
+  const links = allowedOrigins.map((origin) => editorConnectUrl(origin, port));
+  res.writeHead(200, {
+    "Content-Type": "text/plain; charset=utf-8",
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+    ...corsHeaders,
+  });
+  res.end(
+    `This is the topik preview server. It serves your local content to the editor.\n\nOpen the editor:\n${links.map((link) => `  ${link}\n`).join("")}`,
+  );
+}
+
+function createRequestHandler(
+  watcher: Watcher,
+  getPort: () => number,
+  allowedOrigins: readonly string[],
+) {
   return (req: IncomingMessage, res: ServerResponse) => {
     if (!isAllowedHost(req.headers.host, getPort())) {
       rejectRequest(res);
@@ -178,7 +228,7 @@ function createRequestHandler(watcher: Watcher, getPort: () => number, allowedOr
     const origin = req.headers.origin;
     const fetchSite = req.headers["sec-fetch-site"];
     if (
-      (origin !== undefined && origin !== allowedOrigin) ||
+      (origin !== undefined && !allowedOrigins.includes(origin)) ||
       (origin === undefined &&
         fetchSite !== undefined &&
         fetchSite !== "same-origin" &&
@@ -188,7 +238,7 @@ function createRequestHandler(watcher: Watcher, getPort: () => number, allowedOr
       return;
     }
 
-    const corsHeaders = getCorsHeaders(origin, allowedOrigin);
+    const corsHeaders = getCorsHeaders(origin, allowedOrigins);
 
     if (req.method === "OPTIONS") {
       res.writeHead(204, {
@@ -210,6 +260,11 @@ function createRequestHandler(watcher: Watcher, getPort: () => number, allowedOr
         ...corsHeaders,
       });
       res.end("Bad Request");
+      return;
+    }
+
+    if (req.method === "GET" && url.pathname === "/") {
+      handleRoot(res, getPort(), allowedOrigins, corsHeaders);
       return;
     }
 
@@ -286,6 +341,8 @@ function createRequestHandler(watcher: Watcher, getPort: () => number, allowedOr
 
 export interface StartedDevServer {
   port: number;
+  /** Browser origins allowed to connect, in the order given. */
+  allowedOrigins: readonly string[];
   server: Server;
   watcher: Watcher;
   close: () => Promise<void>;
@@ -300,7 +357,7 @@ export async function startDevServer(options: {
   fileSafety?: FileSafety;
 }): Promise<StartedDevServer> {
   const dir = resolve(options.dir);
-  const allowedOrigin = normalizeAllowedOrigin(options.allowOrigin ?? DEFAULT_ALLOWED_ORIGIN);
+  const allowedOrigins = normalizeAllowedOrigins(options.allowOrigin ?? DEFAULT_ALLOWED_ORIGIN);
   await assertSourceDirectory(dir);
 
   const fileSafety = options.fileSafety ?? DEFAULT_FILE_SAFETY;
@@ -341,7 +398,7 @@ export async function startDevServer(options: {
   watcher.on("preview-state", reportGeneration);
 
   let activePort = options.port;
-  const server = createServer(createRequestHandler(watcher, () => activePort, allowedOrigin));
+  const server = createServer(createRequestHandler(watcher, () => activePort, allowedOrigins));
 
   try {
     await new Promise<void>((resolveListening, rejectListening) => {
@@ -380,6 +437,7 @@ export async function startDevServer(options: {
 
   return {
     port: activePort,
+    allowedOrigins,
     server,
     watcher,
     close: () => {
@@ -422,13 +480,14 @@ async function assertSourceDirectory(dir: string): Promise<void> {
 
 export const dev = command({
   name: "dev",
-  desc: "Start a development server that watches for content changes",
+  desc: "Start a development server on 127.0.0.1 that watches for content changes",
   options: {
     dir: positional("dir").desc("Project directory containing .topik.yaml").default("."),
     port: string("port").alias("p").desc("Port to listen on").default("50001"),
     allowOrigin: string("allow-origin").desc(
-      `Browser origin allowed to connect (default: ${DEFAULT_ALLOWED_ORIGIN})`,
+      `Browser origins allowed to connect, separated by commas (default: ${DEFAULT_ALLOWED_ORIGIN})`,
     ),
+    open: boolean("open").desc("Open the editor in the default browser").default(false),
     links: string("links")
       .desc("How unresolved wiki links and local guide fragments are handled")
       .enum("error", "warning", "off")
@@ -446,11 +505,80 @@ export const dev = command({
       links: options.links as LinkValidationPolicy,
       fileSafety: options.fileSafety,
     });
-    console.log(`Dev server listening on http://localhost:${runningServer.port}`);
+    const interactive = isInteractive();
+    console.log(
+      formatDevBanner({
+        port: runningServer.port,
+        allowedOrigins: runningServer.allowedOrigins,
+        interactive,
+      }),
+    );
 
-    installShutdownHandlers(runningServer);
+    const editorUrl = editorConnectUrl(runningServer.allowedOrigins[0]!, runningServer.port);
+    const openEditor = () => {
+      void openBrowser(editorUrl).then((opened) => {
+        if (!opened) console.log(`Could not open a browser. Open ${editorUrl}`);
+      });
+    };
+    if (options.open) openEditor();
+
+    const shutdownHandlers = installShutdownHandlers(runningServer);
+    if (interactive) {
+      installShortcuts({
+        input: process.stdin,
+        onOpen: openEditor,
+        onQuit: shutdownHandlers.shutdown,
+        onHelp: () => console.log(formatShortcutHelp()),
+      });
+    }
   },
 });
+
+/** @internal The startup lines: where to open the editor and where the server listens. */
+export function formatDevBanner(options: {
+  port: number;
+  allowedOrigins: readonly string[];
+  interactive: boolean;
+}): string {
+  const label = (text: string) => style("bold", text.padEnd(17));
+  const lines = [
+    "",
+    `  ${style(["bold", "green"], "topik dev")} ${style("dim", `v${version}`)}`,
+    "",
+    ...options.allowedOrigins.map(
+      (origin) =>
+        `  ${label("Open in editor:")}${style("cyan", editorConnectUrl(origin, options.port))}`,
+    ),
+    `  ${label("Preview server:")}${style("cyan", `http://127.0.0.1:${options.port}`)} ${style("dim", "(this machine only)")}`,
+    "",
+  ];
+  if (options.interactive) lines.push(`  ${formatShortcutHelp()}`, "");
+  return lines.join("\n");
+}
+
+function formatShortcutHelp(): string {
+  return style("dim", "press o + enter to open the editor, q + enter to quit");
+}
+
+/**
+ * @internal Read one-letter commands, one per line, while the server runs. Line input leaves
+ * the terminal in its normal mode, so Ctrl+C still sends SIGINT to the shutdown handlers.
+ */
+export function installShortcuts(options: {
+  input: Readable;
+  onOpen: () => void;
+  onQuit: () => void;
+  onHelp: () => void;
+}): () => void {
+  const lines = createInterface({ input: options.input, terminal: false });
+  lines.on("line", (line) => {
+    const key = line.trim().toLowerCase();
+    if (key === "o") options.onOpen();
+    else if (key === "q") options.onQuit();
+    else if (key === "h") options.onHelp();
+  });
+  return () => lines.close();
+}
 
 /** @internal Parse a `--port` value strictly: decimal digits only, 0 to 65535. */
 export function parseDevPort(value: string): number {
@@ -463,11 +591,14 @@ export function parseDevPort(value: string): number {
 
 const SHUTDOWN_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
-/** @internal Close the server once on the first shutdown signal, then exit. */
+/**
+ * @internal Close the server once, on the first shutdown signal or `shutdown()` call, then
+ * exit. `uninstall` removes the signal handlers.
+ */
 export function installShutdownHandlers(
   runningServer: Pick<StartedDevServer, "close">,
   exit: (code: number) => void = (code) => process.exit(code),
-): () => void {
+): { shutdown: () => void; uninstall: () => void } {
   let shuttingDown = false;
   const shutdown = () => {
     if (shuttingDown) return;
@@ -481,7 +612,10 @@ export function installShutdownHandlers(
     );
   };
   for (const signal of SHUTDOWN_SIGNALS) process.once(signal, shutdown);
-  return () => {
-    for (const signal of SHUTDOWN_SIGNALS) process.off(signal, shutdown);
+  return {
+    shutdown,
+    uninstall: () => {
+      for (const signal of SHUTDOWN_SIGNALS) process.off(signal, shutdown);
+    },
   };
 }

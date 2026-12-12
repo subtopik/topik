@@ -465,7 +465,9 @@ describe("dev command", () => {
   });
 
   test("replaces the code and pauses pairing after repeated wrong codes", async () => {
-    const port = await start();
+    let now = 1_000_000;
+    runningServer = await startDevServer({ dir, port: 0, now: () => now });
+    const port = runningServer.port;
     const base = `http://127.0.0.1:${port}`;
     const attempt = (code: string) =>
       fetch(`${base}/pair`, {
@@ -483,8 +485,12 @@ describe("dev command", () => {
 
     const locked = await attempt(after);
     expect(locked.status).toBe(429);
-    expect(Number(locked.headers.get("retry-after"))).toBeGreaterThanOrEqual(1);
+    expect(locked.headers.get("retry-after")).toBe("1");
+    expect(locked.headers.get("access-control-expose-headers")).toBe("Retry-After");
     expect(await locked.json()).toEqual({ error: "pairing-locked" });
+
+    now += 1_000;
+    expect((await attempt(after)).status).toBe(200);
   });
 
   test("rejects non-loopback Host headers", async () => {

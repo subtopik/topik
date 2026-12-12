@@ -119,8 +119,12 @@ export async function pairPreview(options: {
   }
   if (response.status === 403) throw new PreviewPairingError("code-invalid");
   if (response.status === 429) {
-    const retryAfter = Number(response.headers.get("Retry-After"));
-    throw new PreviewPairingError("locked", Number.isFinite(retryAfter) ? retryAfter : undefined);
+    const header = response.headers.get("Retry-After");
+    const retryAfter = header === null ? Number.NaN : Number(header);
+    throw new PreviewPairingError(
+      "locked",
+      Number.isFinite(retryAfter) && retryAfter >= 0 ? retryAfter : undefined,
+    );
   }
   const body: unknown = response.ok ? await response.json().catch(() => undefined) : undefined;
   const token = (body as { token?: unknown } | undefined)?.token;

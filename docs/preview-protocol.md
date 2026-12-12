@@ -97,8 +97,13 @@ and a JSON body:
 | 429    | `{"error": "pairing-locked"}`          | Too many wrong codes; `Retry-After` gives the seconds       |
 
 Each code pairs once. After a pairing, the terminal prints a new code and links
-for the next editor or tab. After five wrong codes, the code is replaced and
-pairing pauses, from one second up to a minute. An unused code does not expire.
+for the next editor or tab. After five wrong codes, from any client, the code is
+replaced and pairing pauses, from one second up to a minute. An unused code does
+not expire.
+
+On 403, discard the code and ask the person for the one in the terminal; never
+retry it. A code from an old link is spent or belongs to an earlier server, and
+retrying it can replace the code the person is about to type.
 
 Send the token with every request as `Authorization: Bearer <token>`. Where the
 browser cannot set headers, a `GET` or `HEAD` request may carry it as a single
@@ -106,7 +111,9 @@ browser cannot set headers, a `GET` or `HEAD` request may carry it as a single
 `new EventSource(origin + "/events?token=" + token)` or a `<video>` source.
 A request without a valid token receives 401 with
 `{"error": "pairing-required"}`, `WWW-Authenticate: Bearer` and the CORS headers,
-so the editor can read the status and pair again.
+so the editor can read the status and pair again. `EventSource` does not expose
+the status of a failed connection: when the stream errors, request `/health` with
+the token and pair again if `authenticated` is false.
 
 Codes and tokens are kept only in memory: a token lasts until the server stops.
 When `/health` reports another `sessionId`, the server has restarted, and the
@@ -139,7 +146,7 @@ includes Node APIs.
 
 | Field                | Meaning                                                                                                |
 | -------------------- | ------------------------------------------------------------------------------------------------------ |
-| `protocol`           | Exact string `topik-preview/2`                                                                         |
+| `protocol`           | Exact string `topik-preview/3`                                                                         |
 | `sessionId`          | Random ID for this watcher/server lifetime; changes on restart                                         |
 | `sequence`           | Increasing positive safe integer for every published state in this session                             |
 | `generation`         | Increasing positive integer on success; `null` before any success                                      |

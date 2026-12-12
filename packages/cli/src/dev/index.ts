@@ -292,6 +292,8 @@ async function handlePair(
       {
         ...corsHeaders,
         "Retry-After": String(result.retryAfterSeconds),
+        // Not a CORS-safelisted header: without this, a browser editor cannot read it.
+        "Access-Control-Expose-Headers": "Retry-After",
       },
     );
   } else {
@@ -467,6 +469,8 @@ export async function startDevServer(options: {
   allowOrigin?: string;
   links?: LinkValidationPolicy;
   fileSafety?: FileSafety;
+  /** @internal Clock for the pairing lockout, for tests. */
+  now?: () => number;
 }): Promise<StartedDevServer> {
   const dir = resolve(options.dir);
   const allowedOrigins = normalizeAllowedOrigins(options.allowOrigin ?? DEFAULT_ALLOWED_ORIGIN);
@@ -512,6 +516,7 @@ export async function startDevServer(options: {
   let activePort = options.port;
   // Each code is used once; the next one is printed so another editor or tab can pair.
   const pairing = new Pairing({
+    now: options.now,
     onCodeChange: (code, reason) => {
       console.log(formatPairingUpdate({ code, reason, port: activePort, allowedOrigins }));
     },

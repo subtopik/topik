@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 import { once } from "node:events";
-import { pairPreview, TOPIK_PREVIEW_PROTOCOL } from "@topik/core/preview";
+import { TOPIK_PREVIEW_PROTOCOL } from "@topik/core/preview";
 
 // Run from an installed public cohort. Browser tooling is supplied by the test runner.
 const { createServer } = await import(pathToFileURL(process.argv[2]).href);
@@ -112,14 +112,9 @@ try {
   assert.deepEqual((await (await fetch(`${origin}/health`)).json()).capabilities, [
     TOPIK_PREVIEW_PROTOCOL,
   ]);
-  // Project content needs a paired session; the code comes from the terminal output.
+  // Project content needs a paired session. The page pairs with the code from the terminal
+  // output, so a real browser makes the cross-origin POST /pair and its preflight.
   assert.equal((await fetch(`${origin}/resources`)).status, 401);
-  const token = await pairPreview({ origin, code });
-  const authorization = { Authorization: `Bearer ${token}` };
-  assert.equal(
-    (await (await fetch(`${origin}/health`, { headers: authorization })).json()).authenticated,
-    true,
-  );
   await writeFile(
     join(root, "preview.html"),
     '<div id="root"></div><script type="module" src="/preview-app.jsx"></script>',
@@ -131,8 +126,11 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import { compileTopikContent, renderTopikContent, createPreviewAssetAdapter } from "@topik/content-react";
 import { defaultTopikComponents } from "@topik/content-react/theme";
+import { pairPreview } from "@topik/core/preview";
 const origin = ${JSON.stringify(origin)};
-const token = ${JSON.stringify(token)};
+window.pairPreview = pairPreview;
+const token = await pairPreview({ origin, code: ${JSON.stringify(code)} });
+window.token = token;
 const root = createRoot(document.getElementById("root"));
 window.states = [];
 let adapter;
@@ -165,6 +163,12 @@ window.stream.addEventListener("preview-state", event => window.accept(JSON.pars
     () =>
       document.querySelectorAll("img").length === 2 &&
       [...document.querySelectorAll("img")].every((img) => img.naturalWidth === 1),
+  );
+  const token = await page.evaluate(() => window.token);
+  const authorization = { Authorization: `Bearer ${token}` };
+  assert.equal(
+    (await (await fetch(`${origin}/health`, { headers: authorization })).json()).authenticated,
+    true,
   );
   // Video streams from the producer in ranges, with CORS from the allowed origin, and loads
   // nothing until it is played.
@@ -303,6 +307,15 @@ window.stream.addEventListener("preview-state", event => window.accept(JSON.pars
     (await fetch(`${origin}/${payloadPath}`, { headers: { Origin: "https://evil.test" } })).status,
     403,
   );
+  // A browser reads the lockout and its Retry-After, which the server exposes to CORS.
+  const locked = await page.evaluate(async (origin) => {
+    const wrong = () => window.pairPreview({ origin, code: "00000000" }).catch((error) => error);
+    for (let attempt = 0; attempt < 5; attempt++) await wrong();
+    const error = await wrong();
+    return { reason: error.reason, retryAfterSeconds: error.retryAfterSeconds };
+  }, origin);
+  assert.equal(locked.reason, "locked");
+  assert.ok(locked.retryAfterSeconds >= 1);
   await page.evaluate(() => window.dispose());
   console.log(
     "Verified packed CLI preview feed and browser image, light/dark figure, streamed video, download and recovery integration",

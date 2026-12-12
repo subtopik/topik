@@ -83,6 +83,8 @@ describe("pairPreview", () => {
   test.each([
     [reply(403, { error: "pairing-code-invalid" }), "code-invalid", undefined],
     [reply(429, { error: "pairing-locked" }, { "Retry-After": "4" }), "locked", 4],
+    // A browser cannot read Retry-After unless the server exposes it.
+    [reply(429, { error: "pairing-locked" }), "locked", undefined],
     [reply(200, { token: "not valid!" }), "unexpected", undefined],
     [reply(500, {}), "unexpected", undefined],
     [

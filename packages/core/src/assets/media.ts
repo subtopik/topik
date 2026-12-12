@@ -88,17 +88,17 @@ function sniffPortableMarkupType(bytes: Uint8Array): string | undefined {
   }
   const boundary = Math.min(bytes.byteLength, MARKUP_INSPECTION_LIMIT);
   const completionBytes = trailingUtf8Completion(bytes.slice(0, boundary));
+  const sequenceStart = trailingUtf8SequenceStart(bytes.slice(0, boundary));
   if (completionBytes > bytes.byteLength - boundary) {
-    return TOPIK_UNRESOLVED_ACTIVE_CONTENT_TYPE;
+    return danglingSequenceType(bytes, sequenceStart);
   }
   const inspectedEnd = boundary + completionBytes;
 
   if (completionBytes > 0) {
-    const sequenceStart = trailingUtf8SequenceStart(bytes.slice(0, boundary));
     try {
       new TextDecoder("utf-8", { fatal: true }).decode(bytes.slice(sequenceStart, inspectedEnd));
     } catch {
-      return TOPIK_UNRESOLVED_ACTIVE_CONTENT_TYPE;
+      return danglingSequenceType(bytes, sequenceStart);
     }
   }
 
@@ -114,6 +114,20 @@ function sniffPortableMarkupType(bytes: Uint8Array): string | undefined {
 }
 
 /** Classify lowercased text; `truncated` says that more of the file follows it. */
+/**
+ * The inspected bytes end in a UTF-8 sequence that is cut off or cannot be completed. Text
+ * that is valid up to there may be markup cut mid-character, so it stays unresolved. Bytes
+ * that are not UTF-8 before it either are opaque data, like any other undecodable bytes.
+ */
+function danglingSequenceType(bytes: Uint8Array, sequenceStart: number): string | undefined {
+  try {
+    new TextDecoder("utf-8", { fatal: true }).decode(bytes.slice(0, sequenceStart));
+  } catch {
+    return undefined;
+  }
+  return TOPIK_UNRESOLVED_ACTIVE_CONTENT_TYPE;
+}
+
 function classifyMarkupText(text: string, truncated: boolean): string | undefined {
   let cursor = skipMarkupWhitespace(text, 0);
   let consumedPreamble = false;

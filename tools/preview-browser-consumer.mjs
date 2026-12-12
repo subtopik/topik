@@ -88,16 +88,17 @@ let output = "";
 cli.stderr.on("data", (chunk) => {
   output += chunk;
 });
-const origin = await new Promise((resolve, reject) => {
+const { origin, code } = await new Promise((resolve, reject) => {
   const timeout = setTimeout(() => reject(new Error(`CLI did not start: ${output}`)), 15000);
   cli.stdout.on("data", (chunk) => {
     output += chunk;
     // The banner may be styled when the environment forces color, so match its plain text.
     const plain = stripVTControlCharacters(output);
     const match = /Preview server:\s+http:\/\/127\.0\.0\.1:(\d+)/u.exec(plain);
-    if (match) {
+    const pairingCode = /Pairing code:\s+(\d{4})-(\d{4})/u.exec(plain);
+    if (match && pairingCode) {
       clearTimeout(timeout);
-      resolve(`http://127.0.0.1:${match[1]}`);
+      resolve({ origin: `http://127.0.0.1:${match[1]}`, code: pairingCode[1] + pairingCode[2] });
     }
   });
   cli.once("exit", () => {
@@ -107,10 +108,13 @@ const origin = await new Promise((resolve, reject) => {
 });
 let browser;
 try {
-  assert.equal(TOPIK_PREVIEW_PROTOCOL, "topik-preview/2");
+  assert.equal(TOPIK_PREVIEW_PROTOCOL, "topik-preview/3");
   assert.deepEqual((await (await fetch(`${origin}/health`)).json()).capabilities, [
     TOPIK_PREVIEW_PROTOCOL,
   ]);
+  // Project content needs a paired session. The page pairs with the code from the terminal
+  // output, so a real browser makes the cross-origin POST /pair and its preflight.
+  assert.equal((await fetch(`${origin}/resources`)).status, 401);
   await writeFile(
     join(root, "preview.html"),
     '<div id="root"></div><script type="module" src="/preview-app.jsx"></script>',
@@ -122,7 +126,11 @@ import React from "react";
 import { createRoot } from "react-dom/client";
 import { compileTopikContent, renderTopikContent, createPreviewAssetAdapter } from "@topik/content-react";
 import { defaultTopikComponents } from "@topik/content-react/theme";
+import { pairPreview } from "@topik/core/preview";
 const origin = ${JSON.stringify(origin)};
+window.pairPreview = pairPreview;
+const token = await pairPreview({ origin, code: ${JSON.stringify(code)} });
+window.token = token;
 const root = createRoot(document.getElementById("root"));
 window.states = [];
 let adapter;
@@ -132,12 +140,12 @@ window.accept = state => {
   latest = state; window.latest = state; window.states.push(state);
   if (state.status !== "ready") return;
   adapter?.dispose();
-  adapter = createPreviewAssetAdapter({ origin, snapshot: state });
+  adapter = createPreviewAssetAdapter({ origin, token, snapshot: state });
   const page = state.resources.find(r => r.type === "CoursePage" && r.name === "z-page");
   root.render(page ? renderTopikContent(compileTopikContent(page.spec.content.value), { previewAssets: adapter, components: defaultTopikComponents }) : React.createElement("p", {}, "No pages"));
 };
 window.dispose = () => { root.unmount(); adapter?.dispose(); window.stream.close(); };
-window.stream = new EventSource(origin + "/events");
+window.stream = new EventSource(origin + "/events?token=" + token);
 window.stream.addEventListener("preview-state", event => window.accept(JSON.parse(event.data)));
 `,
   );
@@ -155,6 +163,12 @@ window.stream.addEventListener("preview-state", event => window.accept(JSON.pars
     () =>
       document.querySelectorAll("img").length === 2 &&
       [...document.querySelectorAll("img")].every((img) => img.naturalWidth === 1),
+  );
+  const token = await page.evaluate(() => window.token);
+  const authorization = { Authorization: `Bearer ${token}` };
+  assert.equal(
+    (await (await fetch(`${origin}/health`, { headers: authorization })).json()).authenticated,
+    true,
   );
   // Video streams from the producer in ranges, with CORS from the allowed origin, and loads
   // nothing until it is played.
@@ -192,7 +206,15 @@ window.stream.addEventListener("preview-state", event => window.accept(JSON.pars
   assert.equal(await page.locator("a[href^='blob:'], a[href^='http://127.0.0.1']").count(), 0);
   assert.ok(requests.length >= 2);
   for (const request of requests) {
-    assert.equal((await request.allHeaders()).origin, allowedOrigin);
+    const headers = await request.allHeaders();
+    assert.equal(headers.origin, allowedOrigin);
+    // Video cannot send headers, so its URL carries the token; fetched media sends the header.
+    if (request.resourceType() === "media") {
+      assert.equal(new URL(request.url()).searchParams.get("token"), token);
+    } else {
+      assert.equal(headers.authorization, `Bearer ${token}`);
+      assert.equal(new URL(request.url()).searchParams.has("token"), false);
+    }
     const url = new URL(request.url());
     assert.ok(url.searchParams.get("sessionId"));
     assert.equal(url.searchParams.get("generation"), "1");
@@ -221,12 +243,15 @@ window.stream.addEventListener("preview-state", event => window.accept(JSON.pars
   assert.equal(failed.generation, reordered.generation);
   assert.deepEqual(failed.resources, reordered.resources);
   await page.evaluate(() => window.stream.close());
-  await page.evaluate((origin) => {
-    window.stream = new EventSource(origin + "/events");
-    window.stream.addEventListener("preview-state", (event) => {
-      window.reconnected = JSON.parse(event.data);
-    });
-  }, origin);
+  await page.evaluate(
+    ({ origin, token }) => {
+      window.stream = new EventSource(`${origin}/events?token=${token}`);
+      window.stream.addEventListener("preview-state", (event) => {
+        window.reconnected = JSON.parse(event.data);
+      });
+    },
+    { origin, token },
+  );
   await page.waitForFunction(() => window.reconnected?.status === "error");
   assert.deepEqual(await page.evaluate(() => window.reconnected), failed);
   await page.evaluate(() =>
@@ -270,11 +295,27 @@ window.stream.addEventListener("preview-state", event => window.accept(JSON.pars
     0,
   );
   const payloadPath = first.payloads[0].path;
-  assert.equal((await fetch(`${origin}/${payloadPath}?sessionId=other&generation=1`)).status, 409);
+  assert.equal(
+    (
+      await fetch(`${origin}/${payloadPath}?sessionId=other&generation=1`, {
+        headers: authorization,
+      })
+    ).status,
+    409,
+  );
   assert.equal(
     (await fetch(`${origin}/${payloadPath}`, { headers: { Origin: "https://evil.test" } })).status,
     403,
   );
+  // A browser reads the lockout and its Retry-After, which the server exposes to CORS.
+  const locked = await page.evaluate(async (origin) => {
+    const wrong = () => window.pairPreview({ origin, code: "00000000" }).catch((error) => error);
+    for (let attempt = 0; attempt < 5; attempt++) await wrong();
+    const error = await wrong();
+    return { reason: error.reason, retryAfterSeconds: error.retryAfterSeconds };
+  }, origin);
+  assert.equal(locked.reason, "locked");
+  assert.ok(locked.retryAfterSeconds >= 1);
   await page.evaluate(() => window.dispose());
   console.log(
     "Verified packed CLI preview feed and browser image, light/dark figure, streamed video, download and recovery integration",

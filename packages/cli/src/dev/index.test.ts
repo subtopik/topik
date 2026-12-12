@@ -9,9 +9,11 @@ import { createServer } from "node:net";
 import { PORTABLE_READS_NOTICE } from "../file-safety";
 import { formatPublicCliError } from "../errors";
 import { PassThrough } from "node:stream";
+import { PAIRING_ATTEMPTS_PER_CODE } from "./pairing";
 import {
   editorConnectUrl,
   formatDevBanner,
+  formatPairingUpdate,
   installShortcuts,
   installShutdownHandlers,
   parseDevPort,
@@ -31,6 +33,31 @@ const PNG_BYTES = Buffer.from(
   "hex",
 );
 
+/** Session token of the server under test; requests below send it unless told otherwise. */
+let sessionToken: string | undefined;
+
+/** `fetch` that sends the current session token, the way a paired editor does. */
+function devFetch(input: string, init: RequestInit = {}): Promise<Response> {
+  const headers = new Headers(init.headers);
+  if (sessionToken !== undefined && !headers.has("Authorization")) {
+    headers.set("Authorization", `Bearer ${sessionToken}`);
+  }
+  return fetch(input, { ...init, headers });
+}
+
+/** Pair with a running server through `POST /pair`, as an editor does with the printed code. */
+async function pair(running: StartedDevServer): Promise<string> {
+  const response = await fetch(`http://127.0.0.1:${running.port}/pair`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ code: running.pairing.code }),
+  });
+  expect(response.status).toBe(200);
+  const { token } = (await response.json()) as { token: string };
+  sessionToken = token;
+  return token;
+}
+
 function addressOf(runningServer: StartedDevServer): AddressInfo {
   const address = runningServer.server.address();
   if (!address || typeof address === "string") {
@@ -45,6 +72,8 @@ function requestServer(
     host: string;
     origin?: string;
     fetchSite?: string;
+    /** `null` sends no session token. */
+    token?: null;
     method?: string;
     path?: string;
   },
@@ -64,6 +93,9 @@ function requestServer(
           Host: options.host,
           ...(options.origin ? { Origin: options.origin } : {}),
           ...(options.fetchSite ? { "Sec-Fetch-Site": options.fetchSite } : {}),
+          ...(sessionToken !== undefined && options.token !== null
+            ? { Authorization: `Bearer ${sessionToken}` }
+            : {}),
         },
       },
       (res) => {
@@ -92,6 +124,7 @@ describe("dev command", () => {
       port: 0,
       ...options,
     });
+    await pair(runningServer);
     return addressOf(runningServer).port;
   }
 
@@ -115,6 +148,7 @@ describe("dev command", () => {
     vi.restoreAllMocks();
     await runningServer?.close();
     runningServer = undefined;
+    sessionToken = undefined;
     await rm(dir, { recursive: true, force: true });
   });
 
@@ -122,7 +156,7 @@ describe("dev command", () => {
     const port = await start();
     expect(addressOf(runningServer!).address).toBe("127.0.0.1");
 
-    const res = await fetch(`http://127.0.0.1:${port}/resources`, {
+    const res = await devFetch(`http://127.0.0.1:${port}/resources`, {
       headers: { Origin: WRITE_ORIGIN, "Sec-Fetch-Site": "cross-site" },
     });
     expect(res.status).toBe(200);
@@ -145,7 +179,7 @@ describe("dev command", () => {
       "http://write.subtopik.com",
       "null",
     ]) {
-      const res = await fetch(`http://127.0.0.1:${port}/resources`, {
+      const res = await devFetch(`http://127.0.0.1:${port}/resources`, {
         headers: { Origin: origin },
       });
 
@@ -154,7 +188,7 @@ describe("dev command", () => {
       expect(await res.text()).not.toContain("Welcome");
     }
 
-    const events = await fetch(`http://127.0.0.1:${port}/events`, {
+    const events = await devFetch(`http://127.0.0.1:${port}/events`, {
       headers: { Origin: "https://attacker.example" },
     });
     expect(events.status).toBe(403);
@@ -182,13 +216,13 @@ describe("dev command", () => {
     const customOrigin = "http://localhost:5173";
     const port = await start({ allowOrigin: customOrigin });
 
-    const allowed = await fetch(`http://127.0.0.1:${port}/resources`, {
+    const allowed = await devFetch(`http://127.0.0.1:${port}/resources`, {
       headers: { Origin: customOrigin },
     });
     expect(allowed.status).toBe(200);
     expect(allowed.headers.get("access-control-allow-origin")).toBe(customOrigin);
 
-    const defaultOrigin = await fetch(`http://127.0.0.1:${port}/resources`, {
+    const defaultOrigin = await devFetch(`http://127.0.0.1:${port}/resources`, {
       headers: { Origin: WRITE_ORIGIN },
     });
     expect(defaultOrigin.status).toBe(403);
@@ -200,14 +234,14 @@ describe("dev command", () => {
     expect(runningServer!.allowedOrigins).toEqual([WRITE_ORIGIN, customOrigin]);
 
     for (const origin of [WRITE_ORIGIN, customOrigin]) {
-      const allowed = await fetch(`http://127.0.0.1:${port}/resources`, {
+      const allowed = await devFetch(`http://127.0.0.1:${port}/resources`, {
         headers: { Origin: origin },
       });
       expect(allowed.status).toBe(200);
       expect(allowed.headers.get("access-control-allow-origin")).toBe(origin);
     }
 
-    const other = await fetch(`http://127.0.0.1:${port}/resources`, {
+    const other = await devFetch(`http://127.0.0.1:${port}/resources`, {
       headers: { Origin: "https://attacker.example" },
     });
     expect(other.status).toBe(403);
@@ -289,7 +323,7 @@ describe("dev command", () => {
     });
 
     const port = await start();
-    const response = await fetch(`http://127.0.0.1:${port}/resources`);
+    const response = await devFetch(`http://127.0.0.1:${port}/resources`);
     const state = await response.json();
     expect(state).toMatchObject({
       status: "error",
@@ -308,20 +342,155 @@ describe("dev command", () => {
   test("handles preflight only for the trusted browser origin", async () => {
     const port = await start();
 
+    // A browser preflight never carries the session token, so it must succeed without one.
     const allowed = await fetch(`http://127.0.0.1:${port}/resources`, {
       method: "OPTIONS",
       headers: { Origin: WRITE_ORIGIN },
     });
     expect(allowed.status).toBe(204);
     expect(allowed.headers.get("access-control-allow-origin")).toBe(WRITE_ORIGIN);
-    expect(allowed.headers.get("access-control-allow-methods")).toBe("GET, HEAD, OPTIONS");
+    expect(allowed.headers.get("access-control-allow-methods")).toBe("GET, HEAD, POST, OPTIONS");
+    expect(allowed.headers.get("access-control-allow-headers")).toBe(
+      "Authorization, Content-Type, Range",
+    );
 
-    const rejected = await fetch(`http://127.0.0.1:${port}/resources`, {
+    const rejected = await devFetch(`http://127.0.0.1:${port}/resources`, {
       method: "OPTIONS",
       headers: { Origin: "https://attacker.example" },
     });
     expect(rejected.status).toBe(403);
     expect(rejected.headers.get("access-control-allow-origin")).toBeNull();
+  });
+
+  test("serves project content only to a paired session", async () => {
+    const port = await start();
+    const base = `http://127.0.0.1:${port}`;
+
+    for (const path of ["/resources", "/events", "/unknown", `/blobs/${"a".repeat(64)}`]) {
+      const unpaired = await fetch(`${base}${path}`, { headers: { Origin: WRITE_ORIGIN } });
+      expect(unpaired.status, path).toBe(401);
+      // CORS headers let the editor read the status and pair again.
+      expect(unpaired.headers.get("access-control-allow-origin")).toBe(WRITE_ORIGIN);
+      expect(unpaired.headers.get("www-authenticate")).toBe("Bearer");
+      expect(await unpaired.json()).toEqual({ error: "pairing-required" });
+    }
+
+    const wrongToken = await fetch(`${base}/resources`, {
+      headers: { Authorization: `Bearer ${"x".repeat(43)}` },
+    });
+    expect(wrongToken.status).toBe(401);
+
+    // GET requests that cannot set headers (EventSource, <video src>) pass the token in the query.
+    const queryToken = await fetch(`${base}/resources?token=${sessionToken}`);
+    expect(queryToken.status).toBe(200);
+    const repeated = await fetch(`${base}/resources?token=${sessionToken}&token=${sessionToken}`);
+    expect(repeated.status).toBe(401);
+    const postWithQuery = await fetch(`${base}/resources?token=${sessionToken}`, {
+      method: "POST",
+    });
+    expect(postWithQuery.status).toBe(401);
+  });
+
+  test("/health and GET / stay open but never reveal the pairing code", async () => {
+    const port = await start();
+    const base = `http://127.0.0.1:${port}`;
+    const code = runningServer!.pairing.code;
+
+    const unpairedHealth = await fetch(`${base}/health`);
+    expect(unpairedHealth.status).toBe(200);
+    const unpairedBody = await unpairedHealth.text();
+    expect(JSON.parse(unpairedBody)).toMatchObject({ authenticated: false });
+    expect(unpairedBody).not.toContain(code);
+    expect(await (await devFetch(`${base}/health`)).json()).toMatchObject({ authenticated: true });
+
+    const page = await fetch(`${base}/`);
+    expect(page.status).toBe(200);
+    const body = await page.text();
+    expect(body).toContain(`${WRITE_ORIGIN}/connect#port=${port}\n`);
+    expect(body).not.toContain(code);
+    expect(body).not.toContain("code=");
+  });
+
+  test("exchanges a one-time code for a session token", async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, "log").mockImplementation((...values) => {
+      lines.push(values.map(String).join(" "));
+    });
+    const port = await start();
+    const base = `http://127.0.0.1:${port}`;
+    const pairRequest = (body: string, origin = WRITE_ORIGIN) =>
+      fetch(`${base}/pair`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: origin },
+        body,
+      });
+
+    // The code start() used is spent; a new one was printed for the next editor.
+    const first = sessionToken!;
+    const next = runningServer!.pairing.code;
+    expect(lines.join("\n")).toContain(`code=${next}`);
+    const spent = await pairRequest(JSON.stringify({ code: "00000000" }));
+    expect(spent.status).toBe(403);
+    expect(await spent.json()).toEqual({ error: "pairing-code-invalid" });
+
+    // The printed form with a dash is accepted, and each pairing gets its own token.
+    const formatted = `${next.slice(0, 4)}-${next.slice(4)}`;
+    const second = await pairRequest(JSON.stringify({ code: formatted }));
+    expect(second.status).toBe(200);
+    expect(second.headers.get("access-control-allow-origin")).toBe(WRITE_ORIGIN);
+    expect(second.headers.get("cache-control")).toBe("no-store");
+    const { token } = (await second.json()) as { token: string };
+    expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/u);
+    expect(token).not.toBe(first);
+    for (const valid of [first, token]) {
+      const res = await fetch(`${base}/resources`, {
+        headers: { Authorization: `Bearer ${valid}` },
+      });
+      expect(res.status).toBe(200);
+    }
+
+    expect((await pairRequest("not json")).status).toBe(400);
+    expect((await pairRequest(JSON.stringify({ code: 12345678 }))).status).toBe(400);
+    expect((await pairRequest(JSON.stringify({ code: "1".repeat(2000) }))).status).toBe(400);
+    expect((await fetch(`${base}/pair`)).status).toBe(405);
+    // An origin that is not allowed cannot even attempt a code.
+    expect(
+      (
+        await pairRequest(
+          JSON.stringify({ code: runningServer!.pairing.code }),
+          "https://x.example",
+        )
+      ).status,
+    ).toBe(403);
+  });
+
+  test("replaces the code and pauses pairing after repeated wrong codes", async () => {
+    let now = 1_000_000;
+    runningServer = await startDevServer({ dir, port: 0, now: () => now });
+    const port = runningServer.port;
+    const base = `http://127.0.0.1:${port}`;
+    const attempt = (code: string) =>
+      fetch(`${base}/pair`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code }),
+      });
+    const before = runningServer!.pairing.code;
+    const wrong = before === "00000000" ? "11111111" : "00000000";
+    for (let i = 0; i < PAIRING_ATTEMPTS_PER_CODE; i++) {
+      expect((await attempt(wrong)).status).toBe(403);
+    }
+    const after = runningServer!.pairing.code;
+    expect(after).not.toBe(before);
+
+    const locked = await attempt(after);
+    expect(locked.status).toBe(429);
+    expect(locked.headers.get("retry-after")).toBe("1");
+    expect(locked.headers.get("access-control-expose-headers")).toBe("Retry-After");
+    expect(await locked.json()).toEqual({ error: "pairing-locked" });
+
+    now += 1_000;
+    expect((await attempt(after)).status).toBe(200);
   });
 
   test("rejects non-loopback Host headers", async () => {
@@ -349,7 +518,7 @@ describe("dev command", () => {
   test("GET /events sends the current preview state on connection, and only that", async () => {
     const port = await start();
 
-    const res = await fetch(`http://127.0.0.1:${port}/events`, {
+    const res = await devFetch(`http://127.0.0.1:${port}/events`, {
       headers: { Origin: WRITE_ORIGIN },
     });
     expect(res.headers.get("content-type")).toBe("text/event-stream");
@@ -388,7 +557,7 @@ describe("dev command", () => {
 
     const port = await start();
 
-    const res = await fetch(`http://127.0.0.1:${port}/resources`);
+    const res = await devFetch(`http://127.0.0.1:${port}/resources`);
     expect(res.headers.get("access-control-allow-origin")).toBeNull();
     const data = (await res.json()) as { resources: { type: string; name: string }[] };
 
@@ -417,13 +586,13 @@ describe("dev command", () => {
 
     const port = await start();
 
-    const resources = (await (await fetch(`http://127.0.0.1:${port}/resources`)).json()) as {
+    const resources = (await (await devFetch(`http://127.0.0.1:${port}/resources`)).json()) as {
       resources: { type: string; name: string; spec?: { uri?: string } }[];
     };
     const asset = resources.resources.find((resource) => resource.type === "Asset");
     expect(asset?.spec?.uri).toMatch(/^blobs\/[0-9a-f]{64}$/u);
 
-    const assetRes = await fetch(`http://127.0.0.1:${port}/${asset?.spec?.uri}`, {
+    const assetRes = await devFetch(`http://127.0.0.1:${port}/${asset?.spec?.uri}`, {
       headers: { Origin: WRITE_ORIGIN },
     });
     expect(assetRes.status).toBe(200);
@@ -433,7 +602,7 @@ describe("dev command", () => {
     expect(assetRes.headers.get("access-control-allow-origin")).toBe(WRITE_ORIGIN);
     expect(Buffer.from(await assetRes.arrayBuffer())).toEqual(PNG_BYTES);
 
-    const headRes = await fetch(`http://127.0.0.1:${port}/${asset?.spec?.uri}`, {
+    const headRes = await devFetch(`http://127.0.0.1:${port}/${asset?.spec?.uri}`, {
       method: "HEAD",
       headers: { Origin: WRITE_ORIGIN },
     });
@@ -451,7 +620,7 @@ describe("dev command", () => {
       .padStart(2, "0")}${assetUri.slice(digestOffset + 1)}`;
     const [encodedGetAliasRes, encodedHeadAliasRes] = await Promise.all(
       (["GET", "HEAD"] as const).map((method) =>
-        fetch(`http://127.0.0.1:${port}${encodedAlias}`, { method }),
+        devFetch(`http://127.0.0.1:${port}${encodedAlias}`, { method }),
       ),
     );
     expect({ GET: encodedGetAliasRes.status, HEAD: encodedHeadAliasRes.status }).toEqual({
@@ -485,19 +654,21 @@ describe("dev command", () => {
       [`/blobs/%2e%2e/blobs/${digest}`]: { GET: 404, HEAD: 404 },
     });
 
-    const rejectedAssetRes = await fetch(`http://127.0.0.1:${port}/${asset?.spec?.uri}`, {
+    const rejectedAssetRes = await devFetch(`http://127.0.0.1:${port}/${asset?.spec?.uri}`, {
       headers: { Origin: "https://attacker.example" },
     });
     expect(rejectedAssetRes.status).toBe(403);
 
-    const malformedAssetRes = await fetch(`http://127.0.0.1:${port}/blobs/%E0%A4%A`);
+    const malformedAssetRes = await devFetch(`http://127.0.0.1:${port}/blobs/%E0%A4%A`);
     expect(malformedAssetRes.status).not.toBe(500);
     expect(malformedAssetRes.status).toBe(404);
 
-    const legacyAssetRes = await fetch(`http://127.0.0.1:${port}/assets/sha256/${"a".repeat(64)}`);
+    const legacyAssetRes = await devFetch(
+      `http://127.0.0.1:${port}/assets/sha256/${"a".repeat(64)}`,
+    );
     expect(legacyAssetRes.status).toBe(404);
 
-    const sourcePathRes = await fetch(`http://127.0.0.1:${port}/images/hero.png`);
+    const sourcePathRes = await devFetch(`http://127.0.0.1:${port}/images/hero.png`);
     expect(sourcePathRes.status).toBe(404);
   });
 
@@ -522,7 +693,7 @@ describe("dev command", () => {
     expect(asset?.spec.mediaType).toBe("video/mp4");
     const url = `http://127.0.0.1:${port}/${asset?.spec.uri}`;
     const get = (range?: string, method = "GET") =>
-      fetch(url, {
+      devFetch(url, {
         method,
         headers: { Origin: WRITE_ORIGIN, ...(range === undefined ? {} : { Range: range }) },
       });
@@ -561,7 +732,7 @@ describe("dev command", () => {
     expect((await head.arrayBuffer()).byteLength).toBe(0);
 
     // Payloads carry no validator, so If-Range never matches and the whole payload follows.
-    const conditional = await fetch(url, {
+    const conditional = await devFetch(url, {
       headers: { Origin: WRITE_ORIGIN, Range: "bytes=4-11", "If-Range": '"stale"' },
     });
     expect(conditional.status).toBe(200);
@@ -589,7 +760,7 @@ describe("dev command", () => {
     const asset = runningServer!.watcher.state.resources.find(
       (resource) => resource.type === "Asset",
     );
-    const response = await fetch(`http://127.0.0.1:${port}/${asset?.spec.uri}`);
+    const response = await devFetch(`http://127.0.0.1:${port}/${asset?.spec.uri}`);
     expect(response.status).toBe(200);
     expect(response.headers.get("content-type")).toBe("application/octet-stream");
     expect(response.headers.get("content-disposition")).toBe("attachment");
@@ -620,14 +791,14 @@ describe("dev command", () => {
     await writeFile(join(dir, ".images", "hero.png"), changedBytes);
     await updated;
 
-    const resourcesResponse = await fetch(`http://127.0.0.1:${port}/resources`);
+    const resourcesResponse = await devFetch(`http://127.0.0.1:${port}/resources`);
     const resources = (await resourcesResponse.json()) as {
       payloads: { integrity: string; path: string }[];
     };
     const refreshed = resources.payloads[0];
     expect(refreshed?.integrity).not.toBe(initialPayload?.integrity);
 
-    const assetResponse = await fetch(`http://127.0.0.1:${port}/${refreshed?.path}`);
+    const assetResponse = await devFetch(`http://127.0.0.1:${port}/${refreshed?.path}`);
     expect(assetResponse.status).toBe(200);
     expect(Buffer.from(await assetResponse.arrayBuffer())).toEqual(Buffer.from(changedBytes));
   }, 10_000);
@@ -649,7 +820,7 @@ describe("dev command", () => {
       await rm(assetPath);
       await symlink(join(external, "secret.png"), assetPath);
 
-      const response = await fetch(`http://127.0.0.1:${port}/${payloadPath}`);
+      const response = await devFetch(`http://127.0.0.1:${port}/${payloadPath}`);
       expect(response.status).toBe(200);
       const responseBytes = Buffer.from(await response.arrayBuffer());
       expect(responseBytes).toEqual(PNG_BYTES);
@@ -662,7 +833,7 @@ describe("dev command", () => {
   test("returns 404 for unknown routes", async () => {
     const port = await start();
 
-    const res = await fetch(`http://127.0.0.1:${port}/unknown`);
+    const res = await devFetch(`http://127.0.0.1:${port}/unknown`);
     expect(res.status).toBe(404);
   });
 
@@ -676,7 +847,7 @@ describe("dev command", () => {
     expect(response.status).toBe(400);
     expect(response.body).toBe("Bad Request");
 
-    const health = await fetch(`http://127.0.0.1:${port}/health`);
+    const health = await devFetch(`http://127.0.0.1:${port}/health`);
     expect(health.status).toBe(200);
   });
 
@@ -695,7 +866,7 @@ describe("dev command", () => {
       "Compile error:",
       expect.stringMatching(/^intro\.md:3:1 error [a-z-]+: /u),
     ]);
-    const state = await (await fetch(`http://127.0.0.1:${port}/resources`)).json();
+    const state = await (await devFetch(`http://127.0.0.1:${port}/resources`)).json();
     expect(state).toMatchObject({
       status: "error",
       resources: [],
@@ -782,12 +953,13 @@ test("HTTP and SSE share complete state; reconnect receives existing failure; he
     JSON.stringify({ version: 1, namespace: "wire", sources: [] }),
   );
   const running = await startDevServer({ dir, port: 0 });
+  await pair(running);
   const origin = `http://127.0.0.1:${running.port}`;
   const controllers: AbortController[] = [];
   async function firstState() {
     const controller = new AbortController();
     controllers.push(controller);
-    const response = await fetch(`${origin}/events`, { signal: controller.signal });
+    const response = await devFetch(`${origin}/events`, { signal: controller.signal });
     const reader = response.body!.getReader();
     let data = "";
     while (!data.includes("\n\n")) data += new TextDecoder().decode((await reader.read()).value);
@@ -797,13 +969,13 @@ test("HTTP and SSE share complete state; reconnect receives existing failure; he
     return JSON.parse(frame.slice(frame.indexOf("data: ") + 6));
   }
   try {
-    const health = (await (await fetch(`${origin}/health`)).json()) as { sessionId: string };
+    const health = (await (await devFetch(`${origin}/health`)).json()) as { sessionId: string };
     expect(health).toMatchObject({
-      capabilities: ["topik-preview/2"],
+      capabilities: ["topik-preview/3"],
       sessionId: running.watcher.state.sessionId,
       version: expect.any(String),
     });
-    const snapshot = await (await fetch(`${origin}/resources`)).json();
+    const snapshot = await (await devFetch(`${origin}/resources`)).json();
     expect(await firstState()).toEqual(snapshot);
     const failed = new Promise<void>((resolve) =>
       running.watcher.on("preview-state", (state) => {
@@ -812,7 +984,7 @@ test("HTTP and SSE share complete state; reconnect receives existing failure; he
     );
     await writeFile(join(dir, ".topik.yaml"), "private: [invalid");
     await failed;
-    expect(await firstState()).toEqual(await (await fetch(`${origin}/resources`)).json());
+    expect(await firstState()).toEqual(await (await devFetch(`${origin}/resources`)).json());
     expect(await firstState()).toMatchObject({ status: "error", generation: 1, resources: [] });
     const digest = "a".repeat(64);
     for (const query of [
@@ -821,7 +993,7 @@ test("HTTP and SSE share complete state; reconnect receives existing failure; he
       `sessionId=${health.sessionId}&generation=0`,
       `sessionId=${health.sessionId}&sessionId=${health.sessionId}&generation=1`,
     ]) {
-      expect((await fetch(`${origin}/blobs/${digest}?${query}`)).status).toBe(409);
+      expect((await devFetch(`${origin}/blobs/${digest}?${query}`)).status).toBe(409);
     }
   } finally {
     controllers.forEach((controller) => controller.abort());
@@ -901,16 +1073,27 @@ describe("startup banner", () => {
       const banner = formatDevBanner({
         port: 50001,
         allowedOrigins: [WRITE_ORIGIN, "https://topik.corp.example"],
+        code: "12345678",
         interactive: false,
       });
-      expect(banner).toContain("Open in editor:  https://write.subtopik.com/connect#port=50001\n");
-      expect(banner).toContain("Open in editor:  https://topik.corp.example/connect#port=50001\n");
+      expect(banner).toContain(
+        "Open in editor:  https://write.subtopik.com/connect#port=50001&code=12345678\n",
+      );
+      expect(banner).toContain(
+        "Open in editor:  https://topik.corp.example/connect#port=50001&code=12345678\n",
+      );
+      expect(banner).toContain("Pairing code:    1234-5678\n");
       expect(banner).toContain("Preview server:  http://127.0.0.1:50001 (this machine only)\n");
       expect(banner).not.toContain("press o");
       expect(banner).not.toContain("\u001b[");
 
       expect(
-        formatDevBanner({ port: 50001, allowedOrigins: [WRITE_ORIGIN], interactive: true }),
+        formatDevBanner({
+          port: 50001,
+          allowedOrigins: [WRITE_ORIGIN],
+          code: "12345678",
+          interactive: true,
+        }),
       ).toContain("press o + enter to open the editor, q + enter to quit");
     } finally {
       vi.unstubAllEnvs();
@@ -923,6 +1106,28 @@ describe("startup banner", () => {
     expect(url.pathname).toBe("/connect");
     expect(url.search).toBe("");
     expect(url.hash).toBe("#port=4321");
+
+    const withCode = new URL(editorConnectUrl(WRITE_ORIGIN, 4321, "12345678"));
+    expect(Object.fromEntries(new URLSearchParams(withCode.hash.slice(1)))).toEqual({
+      port: "4321",
+      code: "12345678",
+    });
+  });
+
+  test("prints the replacement code after a pairing and after a lockout", () => {
+    vi.stubEnv("NO_COLOR", "1");
+    try {
+      const options = { code: "87654321", port: 50001, allowedOrigins: [WRITE_ORIGIN] };
+      const paired = formatPairingUpdate({ ...options, reason: "paired" });
+      expect(paired).toContain("Editor paired.");
+      expect(paired).toContain("https://write.subtopik.com/connect#port=50001&code=87654321\n");
+      expect(paired).toContain("Pairing code:    8765-4321\n");
+      expect(formatPairingUpdate({ ...options, reason: "locked" })).toContain(
+        "Too many wrong pairing codes.",
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 

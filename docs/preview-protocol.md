@@ -2,20 +2,25 @@
 
 `topik dev` compiles a project, watches its source, and serves the compiled state
 to a browser application on the same machine. This page specifies that protocol,
-`topik-preview/2`: the endpoints, the state envelope, the ordering guarantees, the
-rules a consumer must follow, and the adapter that loads local media. Read it when
+`topik-preview/3`: pairing, the endpoints, the state envelope, the ordering
+guarantees, the rules a consumer must follow, and the adapter that loads local
+media. Read it when
 you build a preview client or use the library's `watch()` API.
 
-The protocol is read-only. It does not affect v1 resource schemas, source writing,
-or publishing.
+Apart from pairing, the protocol is read-only. It does not affect v1 resource
+schemas, source writing, or publishing.
 
 ## Capability negotiation
 
 A consumer must negotiate the capability before it uses the protocol: request
-`GET /health` and require `topik-preview/2` in `capabilities`. A package version or
+`GET /health` and require `topik-preview/3` in `capabilities`. A package version or
 the presence of Course resources is not sufficient evidence.
 
-`topik-preview/2` replaces `topik-preview/1`. It drops the `courseNavigation`
+`topik-preview/3` replaces `topik-preview/2`. Every endpoint that serves project
+content requires a session token from [pairing](#pairing); the state envelope and
+the events are unchanged.
+
+`topik-preview/2` replaced `topik-preview/1`. It drops the `courseNavigation`
 field, so a client orders Courses by their [lists](#course-order), and the
 `sync` and `update` events, so `GET /events` sends only `preview-state`.
 
@@ -30,10 +35,16 @@ origin carries that origin in `Access-Control-Allow-Origin`.
 | Endpoint              | Returns                                                                                       |
 | --------------------- | --------------------------------------------------------------------------------------------- |
 | `GET /`               | Plain text for a person who opens the server address, with the editor links described below   |
-| `GET /health`         | `status`, the running CLI `version`, `sessionId`, and `capabilities: ["topik-preview/2"]`     |
+| `GET /health`         | `status`, `version`, `sessionId`, `capabilities: ["topik-preview/3"]`, and `authenticated`    |
+| `POST /pair`          | A session token in exchange for the pairing code; see [Pairing](#pairing)                     |
 | `GET /resources`      | The current `PreviewState` envelope. The response is not cached.                              |
 | `GET /events`         | A server-sent event stream of `preview-state` events, each carrying a complete `PreviewState` |
 | `GET /blobs/<digest>` | The bytes of one payload; see [Explicit local media adapter](#explicit-local-media-adapter)   |
+
+`GET /`, `GET /health`, `POST /pair` and `OPTIONS` preflights need no token.
+`GET /resources`, `GET /events` and `GET /blobs/<digest>` answer 401 without a
+valid one. `authenticated` in `/health` says whether the request carried a token
+this server issued.
 
 `GET /resources` and each `preview-state` event carry the same complete envelope.
 The event stream sends the current state immediately on connection, including a
@@ -45,20 +56,84 @@ safety and prints one notice; `--file-safety anchored` requires Linux.
 
 ### Editor link
 
-At startup `topik dev` prints one link for each allowed origin, and `GET /` lists
-the same links:
+At startup `topik dev` prints one link for each allowed origin, with the current
+pairing code:
 
 ```text
-<origin>/connect#port=<port>
+<origin>/connect#port=<port>&code=<code>
 ```
 
-`<port>` is the decimal port the server listens on. The fragment, without its
+`GET /` lists the same links without `code`, because any local process can read
+it. `<port>` is the decimal port the server listens on, and `<code>` the eight
+digits of the pairing code. The fragment, without its
 leading `#`, is form-encoded like a query string, so `URLSearchParams` reads it.
 The browser does not send a fragment to the editor's server. An editor that serves
-`/connect` reads `port` from the fragment, connects to
-`http://127.0.0.1:<port>`, and then negotiates the capability with `GET /health`
-as described above. Later versions may add parameters to the fragment, so an
+`/connect` reads `port` and `code` from the fragment, connects to
+`http://127.0.0.1:<port>`, negotiates the capability with `GET /health` as
+described above, and pairs with the code. Without a code, it asks the person for
+the one in the terminal. Later versions may add parameters to the fragment, so an
 editor ignores parameters it does not know.
+
+### Pairing
+
+The terminal shows a one-time pairing code of eight digits, printed as
+`1234-5678`. An editor exchanges it for a session token:
+
+```http
+POST /pair
+Content-Type: application/json
+
+{"code": "12345678"}
+```
+
+The code may contain the printed dash. Responses carry `Cache-Control: no-store`
+and a JSON body:
+
+| Status | Body                                   | Meaning                                                     |
+| ------ | -------------------------------------- | ----------------------------------------------------------- |
+| 200    | `{"token": "<token>"}`                 | Paired. The token is 43 URL-safe base64 characters          |
+| 400    | `{"error": "pairing-request-invalid"}` | The body is not JSON with a string `code`, or exceeds 1 KiB |
+| 403    | `{"error": "pairing-code-invalid"}`    | Wrong or already used code                                  |
+| 429    | `{"error": "pairing-locked"}`          | Too many wrong codes; `Retry-After` gives the seconds       |
+
+Each code pairs once. After a pairing, the terminal prints a new code and links
+for the next editor or tab. After five wrong codes, from any client, the code is
+replaced and pairing pauses, from one second up to a minute. An unused code does
+not expire.
+
+On 403, discard the code and ask the person for the one in the terminal; never
+retry it. A code from an old link is spent or belongs to an earlier server, and
+retrying it can replace the code the person is about to type.
+
+Send the token with every request as `Authorization: Bearer <token>`. Where the
+browser cannot set headers, a `GET` or `HEAD` request may carry it as a single
+`token` query parameter instead, for example
+`new EventSource(origin + "/events?token=" + token)` or a `<video>` source.
+A request without a valid token receives 401 with
+`{"error": "pairing-required"}`, `WWW-Authenticate: Bearer` and the CORS headers,
+so the editor can read the status and pair again. `EventSource` does not expose
+the status of a failed connection: when the stream errors, request `/health` with
+the token and pair again if `authenticated` is false.
+
+Codes and tokens are kept only in memory: a token lasts until the server stops.
+When `/health` reports another `sessionId`, the server has restarted, and the
+editor pairs again with the new code.
+
+`@topik/core/preview` implements the editor side without Node APIs:
+
+```ts
+import { pairPreview, parsePreviewConnectFragment, previewServerOrigin } from "@topik/core/preview";
+
+const link = parsePreviewConnectFragment(location.hash);
+if (link?.code) {
+  const origin = previewServerOrigin(link.port);
+  const token = await pairPreview({ origin, code: link.code });
+  // Keep the token for this tab, for example in sessionStorage.
+}
+```
+
+`pairPreview` throws a `PreviewPairingError` whose `reason` is `code-invalid`,
+`locked` (with `retryAfterSeconds`), `unreachable` or `unexpected`.
 
 ## Preview state
 
@@ -71,7 +146,7 @@ includes Node APIs.
 
 | Field                | Meaning                                                                                                |
 | -------------------- | ------------------------------------------------------------------------------------------------------ |
-| `protocol`           | Exact string `topik-preview/2`                                                                         |
+| `protocol`           | Exact string `topik-preview/3`                                                                         |
 | `sessionId`          | Random ID for this watcher/server lifetime; changes on restart                                         |
 | `sequence`           | Increasing positive safe integer for every published state in this session                             |
 | `generation`         | Increasing positive integer on success; `null` before any success                                      |
@@ -250,6 +325,7 @@ import { createPreviewAssetAdapter, renderTopikContent } from "@topik/content-re
 
 const previewAssets = createPreviewAssetAdapter({
   origin: "http://127.0.0.1:50001",
+  token,
   snapshot: acceptedState,
 });
 const content = renderTopikContent(compiledContent, {
@@ -286,9 +362,9 @@ its validation.
 
 ### Blob requests
 
-The adapter requests each blob with CORS, omitted credentials, redirect rejection
-and no cache. It binds each fetch to the snapshot with
-`?sessionId=<id>&generation=<n>`.
+The adapter requests each blob with CORS, the session token as an
+`Authorization` header, omitted credentials, redirect rejection and no cache. It
+binds each fetch to the snapshot with `?sessionId=<id>&generation=<n>`.
 
 | Request                                               | CLI response                                         |
 | ----------------------------------------------------- | ---------------------------------------------------- |
@@ -342,7 +418,8 @@ A video can be far larger than an image, so the adapter does not download and
 hash it before playback. Instead:
 
 - A `video.src` slot receives the session- and generation-bound blob URL itself,
-  only for MP4 and WebM payloads. Other video types receive no capability.
+  with the session token as its `token` parameter, only for MP4 and WebM
+  payloads. Other video types receive no capability.
 - The renderer passes `crossOrigin="anonymous"`, so the browser requests the
   video with CORS from the allowed origin, in byte ranges for playback and
   seeking.

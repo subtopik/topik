@@ -27,18 +27,6 @@ test("PreviewState accepts a consumer's own resource type", () => {
     Omit<PreviewState, "resources">
   >();
   expectTypeOf<ValidatedState>().toExtend<PreviewState>();
-
-  const guide: Guide = {
-    apiVersion: "v1",
-    type: "Guide",
-    name: "getting-started",
-    spec: {
-      title: "Getting started",
-      slug: "getting-started",
-      content: { format: "topik", value: "" },
-    },
-  };
-  // @ts-expect-error a narrowed state rejects resources outside its union
-  const narrowed: ValidatedState["resources"] = [guide];
-  void narrowed;
+  // A narrowed state rejects resources outside its union.
+  expectTypeOf<Guide[]>().not.toExtend<ValidatedState["resources"]>();
 });

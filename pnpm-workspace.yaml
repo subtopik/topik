@@ -6,7 +6,7 @@ allowBuilds:
   sharp: true
 
 catalog:
-  "@changesets/cli": 3.0.3
+  "@changesets/cli": 3.1.0
   "@drizzle-team/brocli": ^0.12.1
   "@storybook/addon-a11y": 11.0.3
   "@storybook/addon-vitest": 11.0.3

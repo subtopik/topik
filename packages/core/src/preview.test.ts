@@ -1,9 +1,16 @@
-import { expectTypeOf, test } from "vite-plus/test";
+import { describe, expect, expectTypeOf, test, vi } from "vite-plus/test";
 import type { Guide } from "@topik/schema/guide/v1";
 import type { Wiki } from "@topik/schema/wiki/v1";
 import type { WikiPage } from "@topik/schema/wiki-page/v1";
 import type { Resource as RootResource } from "./index";
-import type { PreviewState, Resource } from "./preview";
+import {
+  pairPreview,
+  parsePreviewConnectFragment,
+  PreviewPairingError,
+  previewServerOrigin,
+  type PreviewState,
+  type Resource,
+} from "./preview";
 import type { Watcher } from "./watch";
 
 test("PreviewState defaults to the schema-generated resource union", () => {
@@ -29,4 +36,67 @@ test("PreviewState accepts a consumer's own resource type", () => {
   expectTypeOf<ValidatedState>().toExtend<PreviewState>();
   // A narrowed state rejects resources outside its union.
   expectTypeOf<Guide[]>().not.toExtend<ValidatedState["resources"]>();
+});
+
+describe("parsePreviewConnectFragment", () => {
+  test("reads the port and code the editor link carries", () => {
+    expect(parsePreviewConnectFragment("#port=50001&code=12345678")).toEqual({
+      port: 50001,
+      code: "12345678",
+    });
+    expect(parsePreviewConnectFragment("port=50001&code=1234-5678&later=1")).toEqual({
+      port: 50001,
+      code: "12345678",
+    });
+    expect(parsePreviewConnectFragment("#port=50001")).toEqual({ port: 50001 });
+    expect(parsePreviewConnectFragment("#port=50001&code=123")).toEqual({ port: 50001 });
+  });
+
+  test("refuses a missing or invalid port", () => {
+    for (const hash of [
+      "",
+      "#code=12345678",
+      "#port=0",
+      "#port=65536",
+      "#port=50001x",
+      "#port=-1",
+    ]) {
+      expect(parsePreviewConnectFragment(hash)).toBeUndefined();
+    }
+  });
+});
+
+describe("pairPreview", () => {
+  const origin = previewServerOrigin(50001);
+  const reply = (status: number, body: unknown, headers: Record<string, string> = {}) =>
+    vi.fn(async () => new Response(JSON.stringify(body), { status, headers }));
+
+  test("posts the code and returns the session token", async () => {
+    const fetch = reply(200, { token: "a".repeat(43) });
+    await expect(pairPreview({ origin, code: "12345678", fetch })).resolves.toBe("a".repeat(43));
+    expect(fetch).toHaveBeenCalledWith(
+      "http://127.0.0.1:50001/pair",
+      expect.objectContaining({ method: "POST", body: JSON.stringify({ code: "12345678" }) }),
+    );
+  });
+
+  test.each([
+    [reply(403, { error: "pairing-code-invalid" }), "code-invalid", undefined],
+    [reply(429, { error: "pairing-locked" }, { "Retry-After": "4" }), "locked", 4],
+    [reply(200, { token: "not valid!" }), "unexpected", undefined],
+    [reply(500, {}), "unexpected", undefined],
+    [
+      vi.fn(async () => {
+        throw new TypeError("Failed to fetch");
+      }),
+      "unreachable",
+      undefined,
+    ],
+  ] as const)("reports a failure as a reason", async (fetch, reason, retryAfterSeconds) => {
+    const failure = await pairPreview({ origin, code: "12345678", fetch }).catch(
+      (error: unknown) => error,
+    );
+    expect(failure).toBeInstanceOf(PreviewPairingError);
+    expect(failure).toMatchObject({ reason, retryAfterSeconds });
+  });
 });

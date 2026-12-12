@@ -23,10 +23,13 @@ import { printDiagnostics, printPreviewWarnings } from "../diagnostics";
 import { formatPublicCliError, PublicCliError, withProjectPlatformRequirement } from "../errors";
 import { fileSafetyOption, notePortableReads } from "../file-safety";
 import { isInteractive, openBrowser, style } from "../terminal";
+import { formatPairingCode, Pairing } from "./pairing";
 
 const DEV_HOST = "127.0.0.1";
 const DEFAULT_ALLOWED_ORIGIN = "https://write.subtopik.com";
 const REQUEST_VARY_HEADERS = "Origin, Sec-Fetch-Site";
+/** Largest `POST /pair` body read; a pairing request is a few dozen bytes. */
+const PAIR_BODY_LIMIT = 1024;
 
 function sendSSE(res: ServerResponse, event: string, data: unknown) {
   res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
@@ -152,11 +155,11 @@ function normalizeAllowedOrigins(value: string): string[] {
 }
 
 /**
- * The editor page that connects to this server. The port travels in the URL fragment, which
- * the browser never sends to the editor's server.
+ * The editor page that connects to this server. The port, and in the terminal the pairing code,
+ * travel in the URL fragment, which the browser never sends to the editor's server.
  */
-export function editorConnectUrl(origin: string, port: number): string {
-  return `${origin}/connect#port=${port}`;
+export function editorConnectUrl(origin: string, port: number, code?: string): string {
+  return `${origin}/connect#port=${port}${code === undefined ? "" : `&code=${code}`}`;
 }
 
 function isAllowedHost(host: string | undefined, port: number): boolean {
@@ -202,6 +205,7 @@ function handleRoot(
   allowedOrigins: readonly string[],
   corsHeaders: Record<string, string>,
 ) {
+  // Any local process can read this page, so it never carries the pairing code.
   const links = allowedOrigins.map((origin) => editorConnectUrl(origin, port));
   res.writeHead(200, {
     "Content-Type": "text/plain; charset=utf-8",
@@ -210,14 +214,96 @@ function handleRoot(
     ...corsHeaders,
   });
   res.end(
-    `This is the topik preview server. It serves your local content to the editor.\n\nOpen the editor:\n${links.map((link) => `  ${link}\n`).join("")}`,
+    `This is the topik preview server. It serves your local content to the editor.\n\nOpen the editor, then enter the pairing code shown in the terminal:\n${links.map((link) => `  ${link}\n`).join("")}`,
   );
+}
+
+/**
+ * The session token of a request: an `Authorization: Bearer` header, or a `token` query
+ * parameter on GET and HEAD, for the browser requests that cannot set headers (`EventSource`,
+ * `<video src>`).
+ */
+function requestToken(req: IncomingMessage, url: URL): string | undefined {
+  const authorization = req.headers.authorization;
+  if (authorization !== undefined) {
+    const match = /^Bearer ([A-Za-z0-9_-]{1,128})$/u.exec(authorization);
+    return match?.[1];
+  }
+  if (req.method !== "GET" && req.method !== "HEAD") return undefined;
+  const tokens = url.searchParams.getAll("token");
+  return tokens.length === 1 ? tokens[0] : undefined;
+}
+
+function sendJson(
+  res: ServerResponse,
+  status: number,
+  body: unknown,
+  headers: Record<string, string>,
+): void {
+  res.writeHead(status, {
+    "Content-Type": "application/json",
+    "Cache-Control": "no-store",
+    ...headers,
+  });
+  res.end(JSON.stringify(body));
+}
+
+/** Read a small request body, or undefined when it is larger than `limit` bytes. */
+function readBody(req: IncomingMessage, limit: number): Promise<string | undefined> {
+  return new Promise((resolveBody, rejectBody) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let tooLarge = false;
+    req.on("data", (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > limit) tooLarge = true;
+      else chunks.push(chunk);
+    });
+    req.on("end", () => resolveBody(tooLarge ? undefined : Buffer.concat(chunks).toString("utf8")));
+    req.on("error", rejectBody);
+  });
+}
+
+async function handlePair(
+  req: IncomingMessage,
+  res: ServerResponse,
+  pairing: Pairing,
+  corsHeaders: Record<string, string>,
+): Promise<void> {
+  const body = await readBody(req, PAIR_BODY_LIMIT).catch(() => undefined);
+  let code: unknown;
+  try {
+    code = body === undefined ? undefined : (JSON.parse(body) as { code?: unknown })?.code;
+  } catch {
+    code = undefined;
+  }
+  if (typeof code !== "string") {
+    sendJson(res, 400, { error: "pairing-request-invalid" }, corsHeaders);
+    return;
+  }
+  const result = pairing.pair(code);
+  if (result.status === "paired") {
+    sendJson(res, 200, { token: result.token }, corsHeaders);
+  } else if (result.status === "locked") {
+    sendJson(
+      res,
+      429,
+      { error: "pairing-locked" },
+      {
+        ...corsHeaders,
+        "Retry-After": String(result.retryAfterSeconds),
+      },
+    );
+  } else {
+    sendJson(res, 403, { error: "pairing-code-invalid" }, corsHeaders);
+  }
 }
 
 function createRequestHandler(
   watcher: Watcher,
   getPort: () => number,
   allowedOrigins: readonly string[],
+  pairing: Pairing,
 ) {
   return (req: IncomingMessage, res: ServerResponse) => {
     if (!isAllowedHost(req.headers.host, getPort())) {
@@ -243,8 +329,8 @@ function createRequestHandler(
     if (req.method === "OPTIONS") {
       res.writeHead(204, {
         ...corsHeaders,
-        "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
-        "Access-Control-Allow-Headers": "Content-Type, Range",
+        "Access-Control-Allow-Methods": "GET, HEAD, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Authorization, Content-Type, Range",
       });
       res.end();
       return;
@@ -280,7 +366,31 @@ function createRequestHandler(
           version,
           capabilities: [TOPIK_PREVIEW_PROTOCOL],
           sessionId: watcher.state.sessionId,
+          authenticated: pairing.verify(requestToken(req, url)),
         }),
+      );
+      return;
+    }
+
+    if (url.pathname === "/pair") {
+      if (req.method !== "POST") {
+        sendJson(res, 405, { error: "method-not-allowed" }, { ...corsHeaders, Allow: "POST" });
+        return;
+      }
+      void handlePair(req, res, pairing, corsHeaders);
+      return;
+    }
+
+    // Everything past this point serves project content and needs a paired session.
+    if (!pairing.verify(requestToken(req, url))) {
+      sendJson(
+        res,
+        401,
+        { error: "pairing-required" },
+        {
+          ...corsHeaders,
+          "WWW-Authenticate": "Bearer",
+        },
       );
       return;
     }
@@ -343,6 +453,8 @@ export interface StartedDevServer {
   port: number;
   /** Browser origins allowed to connect, in the order given. */
   allowedOrigins: readonly string[];
+  /** Pairing for this run: the current one-time code and the session tokens it issued. */
+  pairing: Pairing;
   server: Server;
   watcher: Watcher;
   close: () => Promise<void>;
@@ -398,7 +510,15 @@ export async function startDevServer(options: {
   watcher.on("preview-state", reportGeneration);
 
   let activePort = options.port;
-  const server = createServer(createRequestHandler(watcher, () => activePort, allowedOrigins));
+  // Each code is used once; the next one is printed so another editor or tab can pair.
+  const pairing = new Pairing({
+    onCodeChange: (code, reason) => {
+      console.log(formatPairingUpdate({ code, reason, port: activePort, allowedOrigins }));
+    },
+  });
+  const server = createServer(
+    createRequestHandler(watcher, () => activePort, allowedOrigins, pairing),
+  );
 
   try {
     await new Promise<void>((resolveListening, rejectListening) => {
@@ -438,6 +558,7 @@ export async function startDevServer(options: {
   return {
     port: activePort,
     allowedOrigins,
+    pairing,
     server,
     watcher,
     close: () => {
@@ -510,12 +631,18 @@ export const dev = command({
       formatDevBanner({
         port: runningServer.port,
         allowedOrigins: runningServer.allowedOrigins,
+        code: runningServer.pairing.code,
         interactive,
       }),
     );
 
-    const editorUrl = editorConnectUrl(runningServer.allowedOrigins[0]!, runningServer.port);
+    // Built on each open: a code is used once, so the link must carry the current one.
     const openEditor = () => {
+      const editorUrl = editorConnectUrl(
+        runningServer.allowedOrigins[0]!,
+        runningServer.port,
+        runningServer.pairing.code,
+      );
       void openBrowser(editorUrl).then((opened) => {
         if (!opened) console.log(`Could not open a browser. Open ${editorUrl}`);
       });
@@ -538,22 +665,49 @@ export const dev = command({
 export function formatDevBanner(options: {
   port: number;
   allowedOrigins: readonly string[];
+  code: string;
   interactive: boolean;
 }): string {
-  const label = (text: string) => style("bold", text.padEnd(17));
   const lines = [
     "",
     `  ${style(["bold", "green"], "topik dev")} ${style("dim", `v${version}`)}`,
     "",
-    ...options.allowedOrigins.map(
-      (origin) =>
-        `  ${label("Open in editor:")}${style("cyan", editorConnectUrl(origin, options.port))}`,
-    ),
+    ...formatEditorLinks(options),
     `  ${label("Preview server:")}${style("cyan", `http://127.0.0.1:${options.port}`)} ${style("dim", "(this machine only)")}`,
     "",
   ];
   if (options.interactive) lines.push(`  ${formatShortcutHelp()}`, "");
   return lines.join("\n");
+}
+
+const label = (text: string) => style("bold", text.padEnd(17));
+
+function formatEditorLinks(options: {
+  port: number;
+  allowedOrigins: readonly string[];
+  code: string;
+}): string[] {
+  return [
+    ...options.allowedOrigins.map(
+      (origin) =>
+        `  ${label("Open in editor:")}${style("cyan", editorConnectUrl(origin, options.port, options.code))}`,
+    ),
+    `  ${label("Pairing code:")}${style("bold", formatPairingCode(options.code))}`,
+  ];
+}
+
+/** @internal The lines printed when the pairing code is replaced. */
+export function formatPairingUpdate(options: {
+  code: string;
+  reason: "paired" | "locked";
+  port: number;
+  allowedOrigins: readonly string[];
+}): string {
+  const heading =
+    options.reason === "paired"
+      ? "Editor paired. To pair another editor or tab, use the new code:"
+      : "Too many wrong pairing codes. Pairing paused briefly; the code has changed:";
+  return ["", `  ${heading}`, ...formatEditorLinks(options), ""].join("\n");
 }
 
 function formatShortcutHelp(): string {

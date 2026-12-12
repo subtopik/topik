@@ -527,9 +527,10 @@ import the renderer lazily, so the entry chunk stays small:
 import { createPreviewAssetAdapter } from "@topik/content-react/preview-assets";
 import type { PreviewAssetInventory } from "@topik/content-react/preview-assets";
 
-export function createPreviewStore(origin: string, snapshot: PreviewAssetInventory) {
+export function createPreviewStore(origin: string, token: string, snapshot: PreviewAssetInventory) {
   return {
-    previewAssets: createPreviewAssetAdapter({ origin, snapshot }),
+    // `token` is the session token from pairing with `topik dev`.
+    previewAssets: createPreviewAssetAdapter({ origin, token, snapshot }),
     // The compiler and renderer load with the article view, not with the entry.
     loadRenderer: () => import("@topik/content-react"),
   };

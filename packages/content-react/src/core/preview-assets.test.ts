@@ -68,7 +68,9 @@ test("admits only exact loopback origins and complete matched local inventories"
     "http://localhost:50001/",
     "//localhost:50001",
   ])
-    expect(() => createPreviewAssetAdapter({ origin, snapshot: inventory() })).toThrow();
+    expect(() =>
+      createPreviewAssetAdapter({ origin, token: "preview-token", snapshot: inventory() }),
+    ).toThrow();
   for (const uri of [
     "//evil.test/payload",
     "http://localhost:50001/blobs/a",
@@ -80,18 +82,30 @@ test("admits only exact loopback origins and complete matched local inventories"
     const snapshot = inventory();
     (snapshot.resources[0].spec as { uri: string }).uri = uri;
     expect(() =>
-      createPreviewAssetAdapter({ origin: "http://localhost:50001", snapshot }),
+      createPreviewAssetAdapter({
+        origin: "http://localhost:50001",
+        token: "preview-token",
+        snapshot,
+      }),
     ).toThrow();
   }
   const incomplete = inventory();
   incomplete.payloads = [];
   expect(() =>
-    createPreviewAssetAdapter({ origin: "http://localhost:50001", snapshot: incomplete }),
+    createPreviewAssetAdapter({
+      origin: "http://localhost:50001",
+      token: "preview-token",
+      snapshot: incomplete,
+    }),
   ).toThrow();
   const duplicate = inventory();
   duplicate.payloads = [...duplicate.payloads, ...duplicate.payloads];
   expect(() =>
-    createPreviewAssetAdapter({ origin: "http://localhost:50001", snapshot: duplicate }),
+    createPreviewAssetAdapter({
+      origin: "http://localhost:50001",
+      token: "preview-token",
+      snapshot: duplicate,
+    }),
   ).toThrow();
   expect(previewAssetToken({ dispose() {} }, name, "image.src")).toBeUndefined();
 });
@@ -102,7 +116,11 @@ test("fetches with origin safety, checks bytes, scopes caches and revokes capabi
   const create = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:owned");
   const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
   const snapshot = inventory();
-  const adapter = createPreviewAssetAdapter({ origin: "http://localhost:50001", snapshot });
+  const adapter = createPreviewAssetAdapter({
+    origin: "http://localhost:50001",
+    token: "preview-token",
+    snapshot,
+  });
   (snapshot.resources[0].spec as { uri: string }).uri = "https://evil.test";
   await expect(load(adapter)).resolves.toBe("blob:owned");
   await load(adapter);
@@ -113,6 +131,7 @@ test("fetches with origin safety, checks bytes, scopes caches and revokes capabi
   expect(fetcher).toHaveBeenCalledWith(
     expect.any(URL),
     expect.objectContaining({
+      headers: { Authorization: "Bearer preview-token" },
       credentials: "omit",
       redirect: "error",
       mode: "cors",
@@ -124,6 +143,7 @@ test("fetches with origin safety, checks bytes, scopes caches and revokes capabi
   expect((create.mock.calls[1][0] as Blob).type).toBe("application/octet-stream");
   const other = createPreviewAssetAdapter({
     origin: "http://localhost:50001",
+    token: "preview-token",
     snapshot: { ...inventory(), sessionId: "session-two" },
   });
   await load(other);
@@ -148,6 +168,7 @@ test("rejects changed bytes, wrong response origins/types and stale asynchronous
     });
     const adapter = createPreviewAssetAdapter({
       origin: "http://localhost:50001",
+      token: "preview-token",
       snapshot: inventory(),
     });
     await expect(load(adapter)).rejects.toThrow();
@@ -163,6 +184,7 @@ test("rejects changed bytes, wrong response origins/types and stale asynchronous
   });
   const adapter = createPreviewAssetAdapter({
     origin: "http://localhost:50001",
+    token: "preview-token",
     snapshot: inventory(),
   });
   const pending = load(adapter);
@@ -176,7 +198,11 @@ test("active media is download-only and arbitrary names never gain authority", (
   const snapshot = inventory();
   (snapshot.resources[0].spec as { mediaType: string }).mediaType = "image/svg+xml";
   snapshot.payloads = [{ ...snapshot.payloads[0], mediaType: "image/svg+xml" }];
-  const adapter = createPreviewAssetAdapter({ origin: "http://localhost:50001", snapshot });
+  const adapter = createPreviewAssetAdapter({
+    origin: "http://localhost:50001",
+    token: "preview-token",
+    snapshot,
+  });
   expect(previewAssetToken(adapter, name, "image.src")).toBeUndefined();
   expect(previewAssetToken(adapter, name, "link.href")).toBeDefined();
   expect(previewAssetToken(adapter, "unknown", "link.href")).toBeUndefined();
@@ -198,6 +224,7 @@ test("retries rejected loads while deduplicating in-flight and successful attemp
   const create = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:retried");
   const adapter = createPreviewAssetAdapter({
     origin: "http://localhost:50001",
+    token: "preview-token",
     snapshot: inventory(),
   });
   try {
@@ -260,6 +287,7 @@ test.each<Record<string, string>>([
     );
     const adapter = createPreviewAssetAdapter({
       origin: "http://localhost:50001",
+      token: "preview-token",
       snapshot: inventory(),
     });
     try {
@@ -295,6 +323,7 @@ test("checks the cumulative stream size and cancels even when cancellation rejec
   vi.stubGlobal("fetch", fetcher);
   const adapter = createPreviewAssetAdapter({
     origin: "http://localhost:50001",
+    token: "preview-token",
     snapshot: inventory(),
   });
   try {
@@ -317,6 +346,7 @@ test("rejects missing/truncated streams and admits exact streamed bytes without 
   const create = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:exact");
   const adapter = createPreviewAssetAdapter({
     origin: "http://localhost:50001",
+    token: "preview-token",
     snapshot: inventory(),
   });
   try {
@@ -369,6 +399,7 @@ test("disposal cancels a stalled read, prevents retry and cannot affect a replac
   const create = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:new-session");
   const adapter = createPreviewAssetAdapter({
     origin: "http://localhost:50001",
+    token: "preview-token",
     snapshot: inventory(),
   });
   const token = getPreviewAssetToken(previewAssetToken(adapter, name, "image.src"))!;
@@ -384,6 +415,7 @@ test("disposal cancels a stalled read, prevents retry and cannot affect a replac
   fetcher.mockImplementation(async (url) => response(url));
   const next = createPreviewAssetAdapter({
     origin: "http://localhost:50001",
+    token: "preview-token",
     snapshot: { ...inventory(), sessionId: "replacement" },
   });
   try {
@@ -434,4 +466,16 @@ test("the preview-assets entry exports the same adapter the renderer admits", as
   const root = await import("../index");
   expect(entry.createPreviewAssetAdapter).toBe(root.createPreviewAssetAdapter);
   expect(Object.keys(entry)).toEqual(["createPreviewAssetAdapter"]);
+});
+
+test("refuses a malformed session token", () => {
+  for (const token of ["", "has space", "a".repeat(129), undefined]) {
+    expect(() =>
+      createPreviewAssetAdapter({
+        origin: "http://localhost:50001",
+        token: token as string,
+        snapshot: inventory(),
+      }),
+    ).toThrow("Invalid preview session token");
+  }
 });

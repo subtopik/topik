@@ -42,6 +42,7 @@ function setup() {
   );
   adapter = createPreviewAssetAdapter({
     origin: "http://localhost:50001",
+    token: "preview-token",
     snapshot: {
       sessionId: "one",
       generation: 1,
@@ -488,6 +489,7 @@ test("failed preview video and poster recover when the same mounted boundary ret
   const videoDigest = createHash("sha256").update(videoBytes).digest("hex");
   const videoAdapter = createPreviewAssetAdapter({
     origin: "http://localhost:50001",
+    token: "preview-token",
     snapshot: {
       sessionId: "video-session",
       generation: 1,

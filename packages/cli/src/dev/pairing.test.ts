@@ -52,6 +52,25 @@ describe("Pairing", () => {
     expect(pairing.pair(pairing.code).status).toBe("paired");
   });
 
+  test("starts pauses from one second again after 15 quiet minutes", () => {
+    let now = 1_000_000;
+    const pairing = new Pairing({ now: () => now });
+    const lockOut = () => {
+      for (let i = 0; i < PAIRING_ATTEMPTS_PER_CODE; i++) pairing.pair("not the code");
+      const result = pairing.pair(pairing.code);
+      if (result.status !== "locked") throw new Error("expected a lockout");
+      now += result.retryAfterSeconds * 1000;
+      return result.retryAfterSeconds;
+    };
+
+    expect([lockOut(), lockOut(), lockOut()]).toEqual([1, 2, 4]);
+    // Shorter quiet time keeps the growing pause.
+    now += 15 * 60_000 - 1;
+    expect(lockOut()).toBe(8);
+    now += 15 * 60_000;
+    expect(lockOut()).toBe(1);
+  });
+
   test("rejects codes that are not strings", () => {
     const pairing = new Pairing();
     expect(pairing.pair(Number(pairing.code))).toEqual({ status: "invalid" });

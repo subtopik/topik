@@ -4,6 +4,8 @@ import { createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto
 export const PAIRING_ATTEMPTS_PER_CODE = 5;
 const LOCKOUT_BASE_MS = 1_000;
 const LOCKOUT_MAX_MS = 60_000;
+/** Quiet time after a lockout ends before pauses start again from {@link LOCKOUT_BASE_MS}. */
+const LOCKOUT_RESET_MS = 15 * 60_000;
 const CODE_DIGITS = 8;
 
 export type PairingResult =
@@ -32,7 +34,8 @@ export function formatPairingCode(code: string): string {
  *
  * Any local process can reach the server and forge an `Origin`, so guessing is bounded: after
  * {@link PAIRING_ATTEMPTS_PER_CODE} wrong codes the code is replaced and pairing pauses, the
- * pause doubling with each lockout up to a minute. An unused code does not expire.
+ * pause doubling with each lockout up to a minute. After 15 minutes without a lockout, pauses
+ * start again from one second. An unused code does not expire.
  */
 export class Pairing {
   #code: string;
@@ -76,6 +79,7 @@ export class Pairing {
       this.#failures += 1;
       if (this.#failures >= PAIRING_ATTEMPTS_PER_CODE) {
         this.#failures = 0;
+        if (this.#lockouts > 0 && now - this.#lockedUntil >= LOCKOUT_RESET_MS) this.#lockouts = 0;
         this.#lockedUntil = now + Math.min(LOCKOUT_BASE_MS * 2 ** this.#lockouts, LOCKOUT_MAX_MS);
         this.#lockouts += 1;
         this.#replaceCode("locked");

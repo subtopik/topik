@@ -74,6 +74,11 @@ described above, and pairs with the code. Without a code, it asks the person for
 the one in the terminal. Later versions may add parameters to the fragment, so an
 editor ignores parameters it does not know.
 
+The code stays usable until it pairs, so `/connect` removes it from the address
+as soon as it has read it, with `history.replaceState(null, "", location.pathname + location.search)`,
+and never passes `location.href` with the fragment to analytics, error reporting or
+other scripts.
+
 ### Pairing
 
 The terminal shows a one-time pairing code of eight digits, printed as
@@ -98,17 +103,20 @@ and a JSON body:
 
 Each code pairs once. After a pairing, the terminal prints a new code and links
 for the next editor or tab. After five wrong codes, from any client, the code is
-replaced and pairing pauses, from one second up to a minute. An unused code does
-not expire.
+replaced and pairing pauses, from one second up to a minute. After 15 minutes
+without a lockout, pauses start again from one second. An unused code does not
+expire.
 
 On 403, discard the code and ask the person for the one in the terminal; never
 retry it. A code from an old link is spent or belongs to an earlier server, and
 retrying it can replace the code the person is about to type.
 
 Send the token with every request as `Authorization: Bearer <token>`. Where the
-browser cannot set headers, a `GET` or `HEAD` request may carry it as a single
-`token` query parameter instead, for example
-`new EventSource(origin + "/events?token=" + token)` or a `<video>` source.
+browser cannot set headers, a `GET` or `HEAD` request to `/events` or
+`/blobs/<digest>` may carry it as a single `token` query parameter instead, for
+example `new EventSource(origin + "/events?token=" + token)` or a `<video>`
+source. Other routes ignore the parameter, because URLs end up in history and
+logs.
 A request without a valid token receives 401 with
 `{"error": "pairing-required"}`, `WWW-Authenticate: Bearer` and the CORS headers,
 so the editor can read the status and pair again. `EventSource` does not expose
@@ -119,6 +127,18 @@ Codes and tokens are kept only in memory: a token lasts until the server stops.
 When `/health` reports another `sessionId`, the server has restarted, and the
 editor pairs again with the new code.
 
+The token grants read access to the person's local content, so keep it in memory
+or `sessionStorage` for the tab, never in `localStorage`, cookies or a URL that is
+shared or logged.
+
+Chromium-based browsers ask the person before a public site may reach local
+addresses (Local Network Access), so the first request to the server can wait on
+a permission prompt. A denied permission looks like an unreachable server:
+`fetch` rejects and `pairPreview` reports `unreachable`. Tell the person before
+the first request that the browser will ask, and on `unreachable` mention both a
+stopped `topik dev` and the site permission. The server does not answer the
+deprecated `Access-Control-Request-Private-Network` preflight.
+
 `@topik/core/preview` implements the editor side without Node APIs:
 
 ```ts
@@ -128,7 +148,8 @@ const link = parsePreviewConnectFragment(location.hash);
 if (link?.code) {
   const origin = previewServerOrigin(link.port);
   const token = await pairPreview({ origin, code: link.code });
-  // Keep the token for this tab, for example in sessionStorage.
+  history.replaceState(null, "", location.pathname + location.search);
+  // Keep the token for this tab only: in memory or sessionStorage, not localStorage.
 }
 ```
 

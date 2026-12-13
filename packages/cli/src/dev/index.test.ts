@@ -381,14 +381,24 @@ describe("dev command", () => {
     expect(wrongToken.status).toBe(401);
 
     // GET requests that cannot set headers (EventSource, <video src>) pass the token in the query.
-    const queryToken = await fetch(`${base}/resources?token=${sessionToken}`);
-    expect(queryToken.status).toBe(200);
-    const repeated = await fetch(`${base}/resources?token=${sessionToken}&token=${sessionToken}`);
+    const controller = new AbortController();
+    const queryEvents = await fetch(`${base}/events?token=${sessionToken}`, {
+      signal: controller.signal,
+    });
+    expect(queryEvents.status).toBe(200);
+    controller.abort();
+    const queryBlob = await fetch(`${base}/blobs/${"a".repeat(64)}?token=${sessionToken}`);
+    expect(queryBlob.status).toBe(404);
+    const repeated = await fetch(`${base}/events?token=${sessionToken}&token=${sessionToken}`);
     expect(repeated.status).toBe(401);
-    const postWithQuery = await fetch(`${base}/resources?token=${sessionToken}`, {
+    const postWithQuery = await fetch(`${base}/events?token=${sessionToken}`, {
       method: "POST",
     });
     expect(postWithQuery.status).toBe(401);
+    // Every other route takes the header only, so tokens stay out of URLs where they can.
+    expect((await fetch(`${base}/resources?token=${sessionToken}`)).status).toBe(401);
+    const healthWithQuery = await fetch(`${base}/health?token=${sessionToken}`);
+    expect(await healthWithQuery.json()).toMatchObject({ authenticated: false });
   });
 
   test("/health and GET / stay open but never reveal the pairing code", async () => {

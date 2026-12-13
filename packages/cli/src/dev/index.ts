@@ -218,10 +218,16 @@ function handleRoot(
   );
 }
 
+/** Routes that browsers request without a way to set headers: `EventSource` and `<video src>`. */
+function acceptsQueryToken(pathname: string): boolean {
+  return pathname === "/events" || pathname.startsWith("/blobs/");
+}
+
 /**
  * The session token of a request: an `Authorization: Bearer` header, or a `token` query
- * parameter on GET and HEAD, for the browser requests that cannot set headers (`EventSource`,
- * `<video src>`).
+ * parameter on GET and HEAD to `/events` and `/blobs/`, the browser requests that cannot set
+ * headers (`EventSource`, `<video src>`). URLs end up in history and logs, so every other route
+ * takes the header only.
  */
 function requestToken(req: IncomingMessage, url: URL): string | undefined {
   const authorization = req.headers.authorization;
@@ -230,6 +236,7 @@ function requestToken(req: IncomingMessage, url: URL): string | undefined {
     return match?.[1];
   }
   if (req.method !== "GET" && req.method !== "HEAD") return undefined;
+  if (!acceptsQueryToken(url.pathname)) return undefined;
   const tokens = url.searchParams.getAll("token");
   return tokens.length === 1 ? tokens[0] : undefined;
 }

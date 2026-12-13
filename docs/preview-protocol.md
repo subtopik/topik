@@ -145,10 +145,11 @@ deprecated `Access-Control-Request-Private-Network` preflight.
 import { pairPreview, parsePreviewConnectFragment, previewServerOrigin } from "@topik/core/preview";
 
 const link = parsePreviewConnectFragment(location.hash);
+// Clear the code from the address before any request, so a failed or pending pairing leaves no trace.
+history.replaceState(null, "", location.pathname + location.search);
 if (link?.code) {
   const origin = previewServerOrigin(link.port);
   const token = await pairPreview({ origin, code: link.code });
-  history.replaceState(null, "", location.pathname + location.search);
   // Keep the token for this tab only: in memory or sessionStorage, not localStorage.
 }
 ```

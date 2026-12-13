@@ -357,6 +357,7 @@ describe("video preview", () => {
     ] as const;
     return createPreviewAssetAdapter({
       origin: "http://localhost:50001",
+      token: "preview-token",
       snapshot: {
         sessionId: "one",
         generation: 3,
@@ -419,7 +420,7 @@ describe("video preview", () => {
 
     const element = container.querySelector("video")!;
     expect(element.getAttribute("src")).toBe(
-      `http://localhost:50001/blobs/${videoDigest}?sessionId=one&generation=3`,
+      `http://localhost:50001/blobs/${videoDigest}?sessionId=one&generation=3&token=preview-token`,
     );
     expect(element.getAttribute("crossorigin")).toBe("anonymous");
     expect(element.getAttribute("poster")).toBe("blob:poster");

@@ -54,9 +54,14 @@ function admitsMediaType(slot: Slot, mediaType: string): boolean {
   return (slot === "video.src" ? videoTypes : imageTypes).has(mediaType);
 }
 
-/** Bind a validated successful preview inventory to one exact loopback producer origin. */
+/**
+ * Bind a validated successful preview inventory to one exact loopback producer origin. `token`
+ * is the session token from pairing with `topik dev` (`POST /pair`); every payload request
+ * sends it.
+ */
 export function createPreviewAssetAdapter(options: {
   origin: string;
+  token: string;
   snapshot: PreviewAssetInventory;
 }): PreviewAssetAdapter {
   const origin = new URL(options.origin);
@@ -71,6 +76,9 @@ export function createPreviewAssetAdapter(options: {
     origin.hash
   )
     throw new Error("Invalid preview origin");
+  const { token } = options;
+  if (typeof token !== "string" || !/^[A-Za-z0-9_-]{1,128}$/u.test(token))
+    throw new Error("Invalid preview session token");
   const { snapshot } = options;
   if (
     !/^[a-zA-Z0-9-]{1,128}$/u.test(snapshot.sessionId) ||
@@ -157,7 +165,12 @@ export function createPreviewAssetAdapter(options: {
         return Promise.reject(new Error("Preview media unavailable"));
       // Video streams from the producer in ranges instead of loading whole into memory. The
       // session and generation binding refuses stale bytes; the browser never runs them.
-      if (slot === "video.src") return Promise.resolve(blobUrl(entry).href);
+      // <video> cannot send headers, so its URL carries the session token.
+      if (slot === "video.src") {
+        const url = blobUrl(entry);
+        url.searchParams.set("token", token);
+        return Promise.resolve(url.href);
+      }
       // Download blobs are inert even for active media; never expose them as navigation hrefs.
       const download = slot === "link.href";
       const key = `${entry.path}/${download ? "download" : "image"}`;
@@ -166,6 +179,7 @@ export function createPreviewAssetAdapter(options: {
         promise = (async () => {
           const url = blobUrl(entry);
           const response = await fetch(url, {
+            headers: { Authorization: `Bearer ${token}` },
             mode: "cors",
             credentials: "omit",
             redirect: "error",

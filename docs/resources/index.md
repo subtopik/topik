@@ -514,6 +514,6 @@ system paths such as `/var` and `/tmp` are links there.
      resources carry `spec.pages`, in reader order. `spec.order` is gone from
      `CourseModule` and `CoursePage`.
    - `courseNavigation` is gone from compile results, discovery and preview
-     state. Preview clients require `topik-preview/2` and read the lists.
+     state. Preview clients require `topik-preview/3` and read the lists.
    - Source-writing callers list a new page in its module, or a new module in
      its Course, and include an update of that parent.

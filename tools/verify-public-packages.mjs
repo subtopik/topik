@@ -540,7 +540,7 @@ import type { PreviewAssetAdapter as RootPreviewAssetAdapter } from "@topik/cont
 
 const engine: RichTopikContentProviderProps["codeHighlightEngine"] = "javascript";
 const inventory: PreviewAssetInventory = { sessionId: "s", generation: 1, resources: [], payloads: [] };
-const adapter: RootPreviewAssetAdapter = createPreviewAssetAdapter({ origin: "http://localhost:1", snapshot: inventory }) satisfies PreviewAssetAdapter;
+const adapter: RootPreviewAssetAdapter = createPreviewAssetAdapter({ origin: "http://localhost:1", token: "token", snapshot: inventory }) satisfies PreviewAssetAdapter;
 void engine;
 void adapter;
 const guide: Guide = { apiVersion: "v1", type: "Guide", name: "packed", spec: { title: "Packed", slug: "packed", content: { format: "topik", value: "# Packed" } } };

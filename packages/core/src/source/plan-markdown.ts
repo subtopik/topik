@@ -11,7 +11,7 @@ import { extractMarkdownTitle } from "../compile/shared";
 import { failSourcePlan as block } from "./diagnostics";
 import { collectMetadataEdits } from "./metadata";
 import { sourceMarkdownSections, type SourceProject, type SourceTreeFile } from "./project";
-import { encodeSource, patchFrontmatterFields, sourceHash } from "./syntax";
+import { encodeSource, patchFrontmatterFields, sourceHash, yamlBlock } from "./syntax";
 
 /** A resource with a Markdown source document. */
 export type WritableDocument = Guide | WikiPage | CoursePage;
@@ -300,10 +300,9 @@ export function writeMarkdown(
       ]),
     );
   }
-  const metadata = Object.entries(updates)
-    .filter(([, value]) => value !== undefined)
-    .map(([key, value]) => `${key}: ${JSON.stringify(value)}${eol}`)
-    .join("");
+  const metadata = Object.values(updates).some((value) => value !== undefined)
+    ? yamlBlock(updates, eol)
+    : "";
   const prefix = sections ? sections.raw.slice(0, sections.raw.length - sections.body.length) : "";
   return encodeSource(
     prefix + (metadata ? `---${eol}${metadata}---${eol}${writtenBody}` : writtenBody),

@@ -73,7 +73,7 @@ test("compact-map removal retains an empty map or replacement fields without tak
     "records:\n  - {}\ncustom: exact\n",
   );
   expect(decodeSource(patchSourceFields(raw, { ...removed, "records/0/added": "new" }).bytes)).toBe(
-    'records:\n  - \n    added: "new"\ncustom: exact\n',
+    "records:\n  - \n    added: new\ncustom: exact\n",
   );
   const separate = "records:\n  - # keep dash comment\n    remove: old\n    keep: exact\n";
   expect(decodeSource(patchSourceFields(separate, { "records/0/remove": undefined }).bytes)).toBe(
@@ -90,7 +90,7 @@ test("compact-map removal retains an empty map or replacement fields without tak
         "records/0/added": "new",
       }).bytes,
     ),
-  ).toBe('records:\n  - \n    added: "new"\n');
+  ).toBe("records:\n  - \n    added: new\n");
 });
 
 test.each(["person", "module"] as const)(

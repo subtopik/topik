@@ -726,7 +726,7 @@ test("a Guide source move preserves its filename-derived identity and route", as
   expect(result.plan.candidate.compilation.resources).toEqual(project.compilation.resources);
   expect(
     decodeSource(result.plan.candidate.tree.find((entry) => entry.path === "blog/new.md")!.bytes),
-  ).toBe('---\nid: "blog-old"\nslug: "old"\n---\n# A guide\n');
+  ).toBe("---\nid: blog-old\nslug: old\n---\n# A guide\n");
 });
 
 test("an incomplete saved Wiki context cannot silently retarget an edited link", async () => {

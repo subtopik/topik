@@ -265,11 +265,21 @@ for their failures. `verifySharedEdits` refuses:
 ### How edits are written
 
 Unchanged files are byte-for-byte identical. Metadata edits keep the exact body,
-unrelated keys, comments, newline spelling and mode. A changed value is written as
-JSON-compatible YAML in place of the old value, so a block list becomes an
-indented flow list such as `tags:` followed by `  ["a"]`; an empty value such as
-`description:` takes its new value after the colon. Removing every item of a list
-leaves an empty `[]` list; the key is not deleted.
+unrelated keys, comments, newline spelling and mode. New YAML files, fields and list
+items use block style in manifests, source configurations and Markdown
+frontmatter. For example, adding a Guide's first author to a project without
+a `persons` list adds a block like this to `.topik.yaml`:
+
+```yaml
+persons:
+  - id: ada
+    spec:
+      name: Ada Lovelace
+```
+
+Rewriting a block list keeps its indentation. Inline lists and maps keep flow
+style. Removing every item of a list leaves an empty `[]` list. An empty value
+such as `description:` takes its new value after the colon.
 
 List edits keep the entries they do not change. Person, module and Course page
 records are added or removed individually, and a Course page whose file moves
@@ -294,12 +304,11 @@ the resource does not carry:
 - Appending a page or module, removing one, or putting a page in the place of a
   removed one edits the list in place.
 - Moving a module to the end, as in swapping two modules, removes its entry and
-  appends it as one flow mapping. That drops the comments and unrecognized keys
+  appends it. That drops the comments and unrecognized keys
   in the moved module.
-- Inserting a page before kept pages rewrites that module's `pages` as one flow
-  list.
+- Inserting a page before kept pages rewrites that module's entire `pages` list.
 - Inserting a module before kept modules, or any other module order that
-  removals and appends cannot reach, rewrites all of `modules` as one flow list.
+  removals and appends cannot reach, rewrites all of `modules`.
   That drops the comments and unrecognized keys in every module.
 
 When a list is rewritten as one value, the authority must admit that list's
@@ -307,9 +316,9 @@ value, not only its insertion anchor.
 
 Wiki navigation edits work the same way at every nesting level: removed entries
 are deleted in place, changed entries are edited in place and added entries are
-appended to the end of their list as flow mappings. A change that needs an added
+appended to the end of their list. A change that needs an added
 entry before an unchanged one, or that combines additions and removals between
-the same unchanged entries, rewrites that one list as a single flow value, which
+the same unchanged entries, rewrites that one list as a single value, which
 drops the comments and shorthand spellings inside it.
 
 Body edits use the public content writer with semantic checks, so equivalent

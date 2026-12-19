@@ -75,12 +75,12 @@ const guide = (desired: Resource[]) =>
   desired.find((resource): resource is Guide => resource.type === "Guide")!;
 const collection = "id: blog\ntitle: Blog\n";
 
-test("block sequences at their key's column take an indented flow replacement", () => {
+test("block sequences retain their indentation on replacement", () => {
   for (const eol of ["\n", "\r\n"]) {
     const raw = "id: p\ntags:\n- a\n- b\ncustom: exact\n".replaceAll("\n", eol);
     const result = patchSourceFields(raw, { tags: ["y"] });
     expect(decodeSource(result.bytes)).toBe(
-      'id: p\ntags:\n  ["y"]\ncustom: exact\n'.replaceAll("\n", eol),
+      "id: p\ntags:\n- y\ncustom: exact\n".replaceAll("\n", eol),
     );
     expect(replaySourceByteEdits(encodeSource(raw), result.edits)).toEqual(result.bytes);
   }
@@ -94,7 +94,7 @@ test("block sequences at their key's column take an indented flow replacement", 
   ).toBe("persons:\n- id: ada\n  tags:\n    []\n");
   // Indented block sequences and item edits keep their original layout.
   expect(decodeSource(patchSourceFields("tags:\n  - a\n", { tags: ["y"] }).bytes)).toBe(
-    'tags:\n  ["y"]\n',
+    "tags:\n  - y\n",
   );
   expect(decodeSource(patchSourceFields("tags:\n- a\n- b\n", { "tags/1": "c" }).bytes)).toBe(
     'tags:\n- a\n- "c"\n',
@@ -154,7 +154,7 @@ test("Guide metadata edits accept zero-indented sequences and empty values", asy
   );
   expect(tags.result.ok, JSON.stringify(tags.result)).toBe(true);
   expect(tags.written("post.md")).toBe(
-    '---\nid: p\nauthors:\n  ["bob"]\ntags:\n  ["y"]\ninheritTags: false\n---\n# Post\n',
+    "---\nid: p\nauthors:\n- bob\ntags:\n- y\ninheritTags: false\n---\n# Post\n",
   );
   const description = await plan(
     [
@@ -332,7 +332,7 @@ test("creating a Wiki page appends one navigation item and keeps existing entrie
   );
   expect(result.ok, JSON.stringify(result)).toBe(true);
   expect(written("wiki.yaml")).toBe(
-    'id: docs\ntitle: Docs\nnavigation:\n  - home\n  - other # keep\n  - third\n  - {"type":"page","slug":"fourth"}\n',
+    "id: docs\ntitle: Docs\nnavigation:\n  - home\n  - other # keep\n  - third\n  - type: page\n    slug: fourth\n",
   );
 });
 
@@ -360,7 +360,7 @@ test.each([
   expect(reordered.result.ok, JSON.stringify(reordered.result)).toBe(true);
   const indent = navigation.includes("\n  -") ? "  " : "";
   expect(reordered.written("wiki.yaml")).toBe(
-    `id: docs\ntitle: Docs\nnavigation:\n${indent}- other\n${indent}- third\n${indent}- {"type":"page","slug":"home"}\n`,
+    `id: docs\ntitle: Docs\nnavigation:\n${indent}- other\n${indent}- third\n${indent}- type: page\n${indent}  slug: home\n`,
   );
   const deleted = await plan(
     wiki(navigation),
@@ -395,7 +395,7 @@ test("frontmatter edits of the final key leave no blank line before the closing 
       return [{ kind: "update", resource: "Guide/p" }];
     });
     expect(appended.written("post.md")).toBe(
-      '---\nid: p\ntags: ["t"]\n---\n# Post\n'.replaceAll("\n", eol),
+      "---\nid: p\ntags:\n  - t\n---\n# Post\n".replaceAll("\n", eol),
     );
     const removed = await plan(tree("---\nid: p\ndescription: D\n---\n# Post\n"), (desired) => {
       delete guide(desired).spec.description;
@@ -407,11 +407,11 @@ test("frontmatter edits of the final key leave no blank line before the closing 
 
 test("a Guide tags edit writes inheritTags only when its tags would otherwise merge", async () => {
   for (const [tags, desiredTags, written] of [
-    ["", ["t"], '---\nid: p\ntags: ["t"]\n---\n# Post\n'],
-    ["tags: []\n", ["t"], '---\nid: p\ntags: ["t"]\n---\n# Post\n'],
-    ["tags: [c]\n", ["t"], '---\nid: p\ntags: ["t"]\ninheritTags: false\n---\n# Post\n'],
+    ["", ["t"], "---\nid: p\ntags:\n  - t\n---\n# Post\n"],
+    ["tags: []\n", ["t"], "---\nid: p\ntags:\n  - t\n---\n# Post\n"],
+    ["tags: [c]\n", ["t"], "---\nid: p\ntags:\n  - t\ninheritTags: false\n---\n# Post\n"],
     // Merging also removes repeated tags, so a repeated tag keeps the Guide's list as written.
-    ["", ["t", "t"], '---\nid: p\ntags: ["t","t"]\ninheritTags: false\n---\n# Post\n'],
+    ["", ["t", "t"], "---\nid: p\ntags:\n  - t\n  - t\ninheritTags: false\n---\n# Post\n"],
   ] as const) {
     const edited = await plan(
       [
@@ -439,7 +439,7 @@ test("a guide in an included folder is updated in place; a path outside include 
     guide(desired).spec.tags = ["t"];
     return [{ kind: "update", resource: "Guide/p" }];
   });
-  expect(updated.written("basics/post.md")).toBe('---\nid: p\ntags: ["t"]\n---\n# Post\n');
+  expect(updated.written("basics/post.md")).toBe("---\nid: p\ntags:\n  - t\n---\n# Post\n");
 
   for (const [path, ok] of [
     ["basics/moved.md", true],
@@ -478,7 +478,7 @@ test("a left-out capital-named file beside a collection does not block planning"
     ["guide-left-out", "FAQ.md"],
   ]);
   expect(result.ok).toBe(true);
-  expect(written("post.md")).toContain('tags: ["t"]');
+  expect(written("post.md")).toContain("tags:\n  - t");
 });
 
 test("an explicit unportable move path is refused for its resource", async () => {

@@ -54,7 +54,7 @@ test("initialization declares Persons in the new manifest, not the source config
   if (!result.ok) return;
   const { tree } = result.plan.candidate;
   expect(writtenIn(tree, ".topik.yaml")).toContain(
-    'persons:\n  - {"id":"ada","spec":{"name":"Ada"}}\n',
+    "persons:\n  - id: ada\n    spec:\n      name: Ada\n",
   );
   expect(writtenIn(tree, "blog/collection.yaml")).not.toContain("persons");
   expect(result.plan.candidate.compilation.resources).toContainEqual(person("ada", "Ada"));
@@ -94,7 +94,7 @@ test("a new source reuses a Person the manifest already declares", async () => {
   expect(writtenIn(result.plan.candidate.tree, ".topik.yaml")).toBe(
     withAda.replace(
       "persons:",
-      '  - {"kind":"collection","config":"notes/collection.yaml"}\npersons:',
+      "  - kind: collection\n    config: notes/collection.yaml\npersons:",
     ),
   );
   // The desired graph holds the shared Person once.
@@ -114,11 +114,11 @@ test("a new source cannot redeclare a Person differently", async () => {
 });
 
 test.each([
-  ["after the sources", withAda, `${withAda}  - {"id":"bob","spec":{"name":"Bob"}}\n`],
+  ["after the sources", withAda, `${withAda}  - id: bob\n    spec:\n      name: Bob\n`],
   [
     "before the sources",
     "version: 1\nnamespace: examples/persons\npersons:\n  - { id: ada, spec: { name: Ada } }\nsources:\n  - { kind: collection, config: blog/collection.yaml }\n",
-    'version: 1\nnamespace: examples/persons\npersons:\n  - { id: ada, spec: { name: Ada } }\n  - {"id":"bob","spec":{"name":"Bob"}}\nsources:\n  - { kind: collection, config: blog/collection.yaml }\n  - {"kind":"collection","config":"notes/collection.yaml"}\n',
+    "version: 1\nnamespace: examples/persons\npersons:\n  - { id: ada, spec: { name: Ada } }\n  - id: bob\n    spec:\n      name: Bob\nsources:\n  - { kind: collection, config: blog/collection.yaml }\n  - kind: collection\n    config: notes/collection.yaml\n",
   ],
 ])(
   "a new source appends its new Persons to the manifest's, listed %s",
@@ -132,7 +132,7 @@ test.each([
       expect(written).toBe(
         expected.replace(
           "persons:",
-          '  - {"kind":"collection","config":"notes/collection.yaml"}\npersons:',
+          "  - kind: collection\n    config: notes/collection.yaml\npersons:",
         ),
       );
     else expect(written).toBe(expected);
@@ -149,7 +149,7 @@ test("a new source adds the persons key after the sources when the manifest has 
   expect(result.ok, JSON.stringify(result)).toBe(true);
   if (!result.ok) return;
   expect(writtenIn(result.plan.candidate.tree, ".topik.yaml")).toBe(
-    `${bare}  - {"kind":"collection","config":"notes/collection.yaml"}\npersons: [{"id":"bob","spec":{"name":"Bob"}}]\n`,
+    `${bare}  - kind: collection\n    config: notes/collection.yaml\npersons:\n  - id: bob\n    spec:\n      name: Bob\n`,
   );
 });
 
@@ -203,7 +203,7 @@ test("a Person is created in and deleted from the manifest", async () => {
     return [{ kind: "create", resource: "Person/bob", config: ".topik.yaml" }];
   });
   expect(changed(created)).toEqual({
-    ".topik.yaml": `${withAda}  - {"id":"bob","spec":{"name":"Bob"}}\n`,
+    ".topik.yaml": `${withAda}  - id: bob\n    spec:\n      name: Bob\n`,
   });
   const elsewhere = await planPersons(project, (desired) => {
     desired.push(person("bob", "Bob"));
@@ -225,18 +225,28 @@ test("a Person is created in and deleted from the manifest", async () => {
   expect(changed(removed)).toEqual({ ".topik.yaml": withAda });
 });
 
-test("a Person created in a manifest without persons adds the key", async () => {
+test("adding the first Guide author writes block YAML in the manifest and frontmatter", async () => {
   const bare =
-    "version: 1\nnamespace: examples/persons\nsources:\n  - { kind: collection, config: blog/collection.yaml }\n";
+    "version: 1\nnamespace: examples/persons\nsources:\n  - kind: collection\n    config: blog/collection.yaml\n";
   const project = await readSourceProject({
-    tree: [file(".topik.yaml", bare), file("blog/collection.yaml", "id: blog\ntitle: Blog\n")],
+    tree: [
+      file(".topik.yaml", bare),
+      file("blog/collection.yaml", "id: blog\ntitle: Blog\n"),
+      file("blog/post.md", "---\nid: post # keep\n---\n# Post\n"),
+    ],
   });
   const result = await planPersons(project, (desired) => {
-    desired.push(person("bob", "Bob"));
-    return [{ kind: "create", resource: "Person/bob", config: ".topik.yaml" }];
+    desired.push(person("ada", "Ada Lovelace"));
+    const post = desired.find((resource) => resource.type === "Guide")!;
+    post.spec.authors = ["ada"];
+    return [
+      { kind: "create", resource: "Person/ada", config: ".topik.yaml" },
+      { kind: "update", resource: "Guide/post" },
+    ];
   });
   expect(changed(result)).toEqual({
-    ".topik.yaml": `${bare}persons: [{"id":"bob","spec":{"name":"Bob"}}]\n`,
+    ".topik.yaml": `${bare}persons:\n  - id: ada\n    spec:\n      name: Ada Lovelace\n`,
+    "blog/post.md": "---\nid: post # keep\nauthors:\n  - ada\n---\n# Post\n",
   });
 });
 

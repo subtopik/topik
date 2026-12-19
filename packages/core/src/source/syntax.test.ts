@@ -12,7 +12,7 @@ test("YAML value patches preserve comments, unknown entries, ordering and CRLF a
   const base = '# context\r\ntitle: "Café" # keep\r\ntags:\r\n  - old\r\ncustom: untouched\r\n';
   const result = patchSourceFields(base, { title: "Changed", tags: ["new"], labels: {} });
   expect(decodeSource(result.bytes)).toBe(
-    '# context\r\ntitle: "Changed" # keep\r\ntags:\r\n  ["new"]\r\ncustom: untouched\r\nlabels: {}\r\n',
+    '# context\r\ntitle: "Changed" # keep\r\ntags:\r\n  - new\r\ncustom: untouched\r\nlabels: {}\r\n',
   );
   expect(replaySourceByteEdits(encodeSource(base), result.edits)).toEqual(result.bytes);
   expect(() =>
@@ -77,7 +77,7 @@ test("new fields in a block-sequence item stay inside the original item", () => 
   const result = patchSourceFields(raw, { "persons/ada/labels": { role: "author" } });
   expect(result.bytes).toEqual(
     encodeSource(
-      'persons:\n  - id: ada\n    spec:\n      name: Ada\n    labels: {"role":"author"}\n',
+      "persons:\n  - id: ada\n    spec:\n      name: Ada\n    labels:\n      role: author\n",
     ),
   );
 });
@@ -89,7 +89,7 @@ test("replacing all block-map entries with new keys does not leave an empty-map 
     "labels/other": undefined,
     "labels/new": "replacement",
   });
-  expect(decodeSource(result.bytes)).toBe('labels:\n  new: "replacement"\ncustom: exact\n');
+  expect(decodeSource(result.bytes)).toBe("labels:\n  new: replacement\ncustom: exact\n");
 });
 
 test("UTF-8 offsets match encoding each prefix, including split surrogate pairs", () => {
@@ -119,4 +119,20 @@ test("inspecting a large configuration stays linear in its size", () => {
   inspectSourceSyntax(raw);
   // Re-encoding every prefix took tens of seconds at this size.
   expect(performance.now() - started).toBeLessThan(5_000);
+});
+
+test("nested YAML insertions keep ambiguous strings, shared values and CRLF intact", () => {
+  const raw = "persons:\r\n  - id: ada # keep\r\n    spec:\r\n      name: Ada\r\n";
+  const labels = { true: "0123", note: "first\n---\nlast", role: "a: b # c", text: "a\u2028b" };
+  const result = patchSourceFields(raw, {
+    "persons/ada/labels": labels,
+    "persons/ada/extra": labels,
+  });
+  const written = decodeSource(result.bytes);
+  expect(written.startsWith(raw)).toBe(true);
+  expect(written).not.toMatch(/(?<!\r)\n/);
+  expect(inspectSourceSyntax(written).value.persons).toEqual([
+    { id: "ada", spec: { name: "Ada" }, labels, extra: labels },
+  ]);
+  expect(replaySourceByteEdits(encodeSource(raw), result.edits)).toEqual(result.bytes);
 });

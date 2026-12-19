@@ -55,6 +55,7 @@ import {
 } from "./project";
 import {
   encodeSource,
+  yamlBlock,
   decodeSource,
   sourceHash,
   inspectSourceSyntax,
@@ -687,9 +688,7 @@ function writeInitialDocuments(draft: InitializationDraft): void {
     addGeneratedFile(
       draft,
       path,
-      `---\n${Object.entries(metadata)
-        .map(([key, value]) => `${key}: ${JSON.stringify(value)}\n`)
-        .join("")}---\n${authoredBody(resource, path, draft.assets)}`,
+      `---\n${yamlBlock(metadata)}---\n${authoredBody(resource, path, draft.assets)}`,
     );
   }
 }
@@ -704,13 +703,12 @@ function writeManifest(draft: InitializationDraft): SourceByteEdit[] | undefined
     addGeneratedFile(
       draft,
       ".topik.yaml",
-      `version: 1\nnamespace: ${JSON.stringify(draft.manifest.namespace)}\nsources:\n  - kind: ${source.kind}\n    config: ${JSON.stringify(source.config)}\n${
-        persons.length
-          ? `persons:\n${personRecords(persons)
-              .map((record) => `  - ${JSON.stringify(record)}\n`)
-              .join("")}`
-          : ""
-      }`,
+      yamlBlock({
+        version: 1,
+        namespace: draft.manifest.namespace,
+        sources: [{ kind: source.kind, config: source.config }],
+        ...(persons.length ? { persons: personRecords(persons) } : {}),
+      }),
     );
     return undefined;
   }
@@ -991,11 +989,7 @@ async function buildSource(
     addGeneratedFile(
       draft,
       source.config,
-      source.config.endsWith(".json")
-        ? `${JSON.stringify(config, null, 2)}\n`
-        : Object.entries(config)
-            .map(([key, value]) => `${key}: ${JSON.stringify(value)}\n`)
-            .join(""),
+      source.config.endsWith(".json") ? `${JSON.stringify(config, null, 2)}\n` : yamlBlock(config),
     );
     const rootEdits = writeManifest(draft);
     checkGeneratedPaths(draft);

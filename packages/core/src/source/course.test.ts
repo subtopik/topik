@@ -432,7 +432,7 @@ test("a page append and module metadata insertion share their base anchor withou
   if (!result.ok) return;
   expect(result.plan.candidate.compilation.resources).toEqual(expect.arrayContaining(desired));
   expect(rawFile(result.plan.candidate, "lessons/course.yaml")).toContain(
-    '      - "pages/new"\n    labels: {"revised":"yes"}\n  - id: advanced',
+    "      - pages/new\n    labels:\n      revised: yes\n  - id: advanced",
   );
 });
 
@@ -480,7 +480,7 @@ test("a last-module metadata insertion precedes a new enclosing module appended 
     resource(result.plan.candidate.compilation.resources, "CourseModule", "second").labels,
   ).toBeUndefined();
   expect(rawFile(result.plan.candidate, "lessons/course.yaml")).toContain(
-    '    labels: {"new":"yes"}\n  - {"id":"second"',
+    "    labels:\n      new: yes\n  - id: second",
   );
 });
 
@@ -706,7 +706,7 @@ test("explicit Course initialization preserves all metadata and custom paths and
   );
   expect(rawFile(result.plan.candidate, "README.txt")).toBe("unchanged\n");
   expect(rawFile(result.plan.candidate, "training/content/start.md")).toContain(
-    'description: "What the course starts with."\n',
+    "description: What the course starts with.\n",
   );
   expect(result.plan.candidate.courseContexts["Course/portable"].pages[0].sourcePath).toBe(
     "content/start",
@@ -927,9 +927,9 @@ test("a Course page description is read with its origin and added, changed, clea
   const added = await step(project, (page) => {
     page.spec.description = "A first look.";
   });
-  expect(rawFile(added, intro)).toContain('description: "A first look."\n');
+  expect(rawFile(added, intro)).toContain("description: A first look.\n");
   // Every other authored line is kept exactly.
-  expect(rawFile(added, intro).replace('description: "A first look."\n', "")).toBe(
+  expect(rawFile(added, intro).replace("description: A first look.\n", "")).toBe(
     rawFile(project, intro),
   );
   expect(resource(added.compilation.resources, "CoursePage", "intro").spec.description).toBe(
@@ -979,11 +979,11 @@ test("Course lists change in place where they can and are rewritten where they c
   expect(swapped).toBe(
     raw.replace(
       "      - pages/intro # retain membership comment\n      - pages/target\n",
-      '      - pages/target\n      - "pages/intro"\n',
+      "      - pages/target\n      - pages/intro\n",
     ),
   );
   // Moving a module is also a deletion and an append: the kept module keeps its bytes, and the
-  // moved one is written again from its resource, as one flow mapping.
+  // moved one is written again from its resource, as a block mapping.
   const modules = await run((desired) => {
     resource(desired, "Course").spec.modules.reverse();
     return [{ kind: "update", resource: "Course/fundamentals" }];
@@ -991,7 +991,7 @@ test("Course lists change in place where they can and are rewritten where they c
   const head = raw.slice(0, raw.indexOf("  - id: basics"));
   const advanced = raw.slice(raw.indexOf("  - id: advanced"), raw.indexOf("custom:"));
   expect(modules).toBe(
-    `${head}${advanced}  - {"id":"basics","title":"Basics","slug":"basics","description":null,"labels":{"level":"introductory"},"pages":["pages/intro","pages/target"]}\ncustom: { exact: unchanged }\n`,
+    `${head}${advanced}  - id: basics\n    title: Basics\n    slug: basics\n    description: null\n    labels:\n      level: introductory\n    pages:\n      - pages/intro\n      - pages/target\ncustom: { exact: unchanged }\n`,
   );
   // A desired page whose module does not list it is refused before any source is planned.
   const desired = structuredClone(project.compilation.resources);
@@ -1057,7 +1057,7 @@ test("Course list edits that cannot be made in place rewrite that one list", asy
   expect(inserted).toBe(
     raw.replace(
       "      - pages/intro # retain membership comment\n      - pages/target\n",
-      '      ["pages/first","pages/intro","pages/target"]\n',
+      "      - pages/first\n      - pages/intro\n      - pages/target\n",
     ),
   );
   // A module inserted before kept modules rewrites the whole module list from the resources,
@@ -1082,7 +1082,7 @@ test("Course list edits that cannot be made in place rewrite that one list", asy
   });
   const head = raw.slice(0, raw.indexOf("modules:"));
   expect(moduleFirst).toBe(
-    `${head}modules:\n  [{"id":"intro","title":"Intro","slug":"intro","pages":[]},{"id":"basics","title":"Basics","slug":"basics","description":null,"labels":{"level":"introductory"},"pages":["pages/intro","pages/target"]},{"id":"advanced","title":"Advanced topics","slug":"advanced","pages":[]}]\ncustom: { exact: unchanged }\n`,
+    `${head}modules:\n  - id: intro\n    title: Intro\n    slug: intro\n    pages: []\n  - id: basics\n    title: Basics\n    slug: basics\n    description: null\n    labels:\n      level: introductory\n    pages:\n      - pages/intro\n      - pages/target\n  - id: advanced\n    title: Advanced topics\n    slug: advanced\n    pages: []\ncustom: { exact: unchanged }\n`,
   );
   // A page that takes another's place replaces only that entry's value.
   const replaced = await run("page replaced in place", (desired) => {

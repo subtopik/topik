@@ -1,5 +1,6 @@
 import {
   parseDocument,
+  stringify,
   isMap,
   isSeq,
   isScalar,
@@ -131,12 +132,7 @@ export function patchFrontmatterFields(
   if (entries.some(([selector]) => selector.includes("/")))
     throw new TypeError("Nested insertion needs an existing map");
   const insertion = syntax.fields.get("+")!.insertion;
-  const text = `${raw && !raw.endsWith("\n") ? eol : ""}${entries
-    .map(
-      ([selector, value]) =>
-        `${yamlKey(decodeURIComponent(selector))}: ${JSON.stringify(value)}${eol}`,
-    )
-    .join("")}`;
+  const text = `${raw && !raw.endsWith("\n") ? eol : ""}${yamlFields(entries, eol)}`;
   const edits = [
     {
       start: insertion,
@@ -418,11 +414,30 @@ function minimumValueIndent(maps: ReadonlyMap<string, YAMLMap>, selector: string
   return token?.type === "block-map" ? token.indent + 2 : 0;
 }
 
-/** Plain keys where YAML reads them as the same string; otherwise a JSON-quoted key. */
-function yamlKey(key: string): string {
-  return /^[a-zA-Z_][a-zA-Z0-9_-]*$/.test(key) && !/^(?:true|false|null)$/i.test(key)
-    ? key
-    : JSON.stringify(key);
+/** Render only the inserted block. Avoid aliases and keep multiline strings
+ * quoted so indentation and frontmatter fences cannot change their meaning. */
+export function yamlBlock(value: unknown, eol = "\n", indent = ""): string {
+  const block = stringify(value, {
+    aliasDuplicateObjects: false,
+    blockQuote: false,
+    doubleQuotedAsJSON: true,
+    lineWidth: 0,
+    singleQuote: false,
+  });
+  return indent + block.slice(0, -1).replaceAll("\n", eol + indent) + eol;
+}
+
+function yamlFields(entries: [string, unknown][], eol: string, indent = ""): string {
+  return yamlBlock(
+    Object.fromEntries(
+      entries.map(([selector, value]) => [
+        decodeURIComponent(selector.slice(selector.lastIndexOf("/") + 1)),
+        value,
+      ]),
+    ),
+    eol,
+    indent,
+  );
 }
 
 /** Stable record edits keep every unselected sequence item and surrounding syntax. */
@@ -491,7 +506,7 @@ export function patchSourceSequence(
       const characterStart = decodeSource(base.slice(0, firstStart)).length;
       const line = raw.slice(characterStart).split(/\r?\n/, 1)[0];
       const indent = line.match(/^ */)![0];
-      text = `${base[insertion - 1] === 10 ? "" : eol}${additions.map((value) => `${indent}- ${JSON.stringify(value)}${eol}`).join("")}`;
+      text = `${base[insertion - 1] === 10 ? "" : eol}${yamlBlock(additions, eol, indent)}`;
     }
     edits.push({
       start: insertion,
@@ -536,16 +551,28 @@ export function patchSourceFields(
         value === undefined && base[span.end - 1] === 10 && /^[ \t]*(?:-[ \t]+)+$/.test(linePrefix);
       let lead = "";
       let trail = "";
+      let rendered = JSON.stringify(value);
       if (value !== undefined && !json) {
         if (span.start === span.end) {
           // An empty value has no bytes of its own. Separate the new value from
           // its key indicator and from a following comment.
           if (span.start > 0 && ![9, 10, 13, 32].includes(base[span.start - 1])) lead = " ";
           if (base[span.end] === 0x23) trail = " ";
-        } else if (/^[ \t]*$/.test(linePrefix)) {
-          // A block sequence may start at its key's column; a flow value may not.
-          const minimum = minimumValueIndent(syntax.maps, selector);
-          if (linePrefix.length < minimum) lead = " ".repeat(minimum - linePrefix.length);
+        } else if (/^ *(?:- +)*$/.test(linePrefix)) {
+          const collection = syntax.sequences.get(selector) ?? syntax.maps.get(`${selector}/`);
+          const block =
+            collection && !collection.flow && value !== null && typeof value === "object";
+          // Only a nonempty block sequence may start at its key's column.
+          const minimum =
+            block && Array.isArray(value) && value.length
+              ? 0
+              : minimumValueIndent(syntax.maps, selector);
+          const column = Math.max(linePrefix.length, minimum);
+          lead = " ".repeat(column - linePrefix.length);
+          if (block) {
+            // The first line's indentation (and any sequence dash) precedes the span.
+            rendered = yamlBlock(value, eol, " ".repeat(column)).slice(column, -eol.length);
+          }
         }
       }
       edits.push({
@@ -557,7 +584,7 @@ export function patchSourceFields(
             ? keepItemLine
               ? encodeSource(eol)
               : new Uint8Array()
-            : encodeSource(lead + JSON.stringify(value) + trail + trailingNewline),
+            : encodeSource(lead + rendered + trail + trailingNewline),
       });
     } else if (value !== undefined) {
       const prefix = selector.slice(0, selector.lastIndexOf("/") + 1);
@@ -608,12 +635,7 @@ export function patchSourceFields(
       const token = map.srcToken;
       if (token?.type !== "block-map") throw new TypeError("Missing block-map syntax");
       const indent = " ".repeat(token.indent);
-      text = `${offset > 0 && base[offset - 1] !== 10 ? eol : ""}${entries
-        .map(([selector, value]) => {
-          const key = decodeURIComponent(selector.slice(prefix.length));
-          return `${indent}${yamlKey(key)}: ${JSON.stringify(value)}${eol}`;
-        })
-        .join("")}`;
+      text = `${offset > 0 && base[offset - 1] !== 10 ? eol : ""}${yamlFields(entries, eol, indent)}`;
     }
     // One anchor edit carries all inserted keys; the caller must admit every selector.
     edits.push({

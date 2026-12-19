@@ -300,7 +300,7 @@ test.each(["", "\uFEFF"])("source addition retains root bytes with prefix %j", a
   expect(changedRoot.kind).toBe("update");
   expect(changedRoot.candidate!.mode).toBe("100644");
   expect(changedRoot.candidate!.bytes).toEqual(
-    encodeSource(`${root}  - {"kind":"collection","config":"content/custom.yml"}\n`),
+    encodeSource(`${root}  - kind: collection\n    config: content/custom.yml\n`),
   );
   expect(result.plan.candidate.compilation.resources).toContainEqual(guide);
   expect(result.plan.candidate.manifest.namespace).toBe("examples/existing");

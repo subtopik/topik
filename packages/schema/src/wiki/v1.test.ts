@@ -22,6 +22,8 @@ describe("wiki v1 sourcePath pattern", () => {
   test.each([
     "index",
     "docs/guides/installation",
+    "User Guide/Getting Started",
+    "a b",
     ".hidden",
     "..hidden",
     "...",
@@ -48,7 +50,6 @@ describe("wiki v1 sourcePath pattern", () => {
     "a\u2028/",
     "a\u007fb",
     "a\nb",
-    "a b",
     "a\\b",
     "a?b",
     "a#b",

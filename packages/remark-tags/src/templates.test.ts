@@ -152,6 +152,27 @@ const pattern = /\\d+/;
     },
   );
 
+  test.each([" ", "   ", "foo ", " foo ", "lines "])(
+    "preserves leading and trailing spaces in code template meta %j on round-trip",
+    (meta) => {
+      const tree: Root = {
+        type: "root",
+        children: [
+          {
+            type: "tagCodeTemplate",
+            lang: "ts",
+            meta,
+            template: { type: "topikTextTemplate", segments: [{ type: "literal", value: "x" }] },
+          },
+        ],
+      };
+      const output = write(tree);
+      const reparsed = parse(output);
+      expect(meaning(reparsed)).toEqual(meaning(tree));
+      expect(write(reparsed)).toBe(output);
+    },
+  );
+
   test.each(["text&#x20;lang", "text &#xA;", "text &#xD;"])(
     "refuses decoded controls and language separators in code headers %j",
     (header) => {

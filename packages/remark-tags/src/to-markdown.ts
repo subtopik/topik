@@ -16,8 +16,8 @@ import {
   escapesWhitespace,
   hasControlCharacter,
   invalidCodeTemplateHeader,
+  isSafeVariablePath,
   validConditionSource,
-  variablePath,
   validateDeclarations,
 } from "./grammar.js";
 
@@ -84,7 +84,9 @@ function plainCodeTemplateNode(node: TagCodeTemplateNode): boolean {
 }
 
 function headerLength(value: string, metadata = false): number {
-  let length = value.length + (metadata && value.startsWith(" ") ? 5 : 0);
+  let length = value.length;
+  if (metadata && value.startsWith(" ")) length += 5;
+  if (metadata && value.length > 1 && value.endsWith(" ")) length += 5;
   for (let index = 0; index < value.length; index++) {
     const char = value[index];
     if (char === "&" || char === "\t") length += 4;
@@ -103,9 +105,11 @@ function headerSource(value: string, metadata = false): string {
   const chunks: string[] = [];
   let start = 0;
   for (let index = 0; index < value.length; index++) {
-    // Keep decoded leading spaces separate from the language/meta separator.
+    // Keep decoded leading and trailing spaces from being trimmed as fence separators.
     const escaped =
-      metadata && index === 0 && value[index] === " " ? "&#x20;" : escapes[value[index]];
+      metadata && value[index] === " " && (index === 0 || index === value.length - 1)
+        ? "&#x20;"
+        : escapes[value[index]];
     if (!escaped) continue;
     chunks.push(value.slice(start, index), escaped);
     start = index + 1;
@@ -225,7 +229,7 @@ export function tagToMarkdown(
       return `{% template code %}\n${fence}${header}\n${value ? value + "\n" : ""}${fence}\n{% /template code %}`;
     },
     tagVariable(node: TagVariableNode): string {
-      if (!options.expressions || !node.path || !variablePath.test(node.path))
+      if (!options.expressions || !node.path || !isSafeVariablePath(node.path))
         throw new Error("Invalid variable tag");
       return `{% $${node.path} %}`;
     },

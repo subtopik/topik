@@ -108,6 +108,9 @@ describe("opt-in expression tags", () => {
     ["{% if %}\n\nYes.\n\n{% /if %}", "topik-expression-invalid"],
     ["Text {% if $flag %} more", "topik-conditional-placement"],
     ["Hello {% $1name %}", "topik-variable-path"],
+    ["Hello {% $user.__proto__ %}", "topik-variable-path"],
+    ["Hello {% $user.constructor %}", "topik-variable-path"],
+    ["Hello {% $prototype.name %}", "topik-variable-path"],
   ])("identifies expression tag failures with stable IDs: %s", (source, id) => {
     let thrown: unknown;
     try {
@@ -118,6 +121,21 @@ describe("opt-in expression tags", () => {
     expect(thrown).toBeInstanceOf(TagSyntaxError);
     expect((thrown as TagSyntaxError).diagnostics).toContainEqual(expect.objectContaining({ id }));
   });
+
+  test.each(["user.__proto__", "user.constructor", "prototype.name"])(
+    "refuses prototype-chain segments when serializing tagVariable %s",
+    (path) => {
+      expect(() =>
+        toMarkdown(
+          {
+            type: "root",
+            children: [{ type: "paragraph", children: [{ type: "tagVariable", path }] }],
+          },
+          { extensions: [tagToMarkdown(declarations, options)] },
+        ),
+      ).toThrow(/Invalid variable tag/);
+    },
+  );
 
   test.each([
     "{% if $flag %}\n<div>first</div>\n\n{% /if %}",

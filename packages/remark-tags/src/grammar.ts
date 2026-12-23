@@ -61,7 +61,15 @@ export function invalidCodeTemplateHeader(lang: unknown, meta: unknown): boolean
   return false;
 }
 
+const unsafeVariableSegments = new Set(["__proto__", "prototype", "constructor"]);
 export const variablePath = /^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$/;
+
+export function isSafeVariablePath(path: string): boolean {
+  return (
+    variablePath.test(path) &&
+    !path.split(".").some((segment) => unsafeVariableSegments.has(segment))
+  );
+}
 
 export function validConditionSource(source: string): boolean {
   let quote = "";
@@ -114,7 +122,7 @@ export function parseTag(raw: string, options: TagSyntaxOptions): ParsedTag | Ta
     if (/^\/?template[ \t]+code(?:[ \t]|\/|$)/.test(inner))
       return failure("Invalid code template scope marker", "topik-code-template-structure");
     if (inner.startsWith("$"))
-      return variablePath.test(inner.slice(1))
+      return isSafeVariablePath(inner.slice(1))
         ? { kind: "variable", path: inner.slice(1) }
         : failure("Invalid variable path", "topik-variable-path");
     if (inner === "/if") return { kind: "if", close: true };

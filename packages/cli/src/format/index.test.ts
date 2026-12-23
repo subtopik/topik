@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { formatTopikContent } from "@topik/content";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { PORTABLE_READS_NOTICE } from "../file-safety";
-import { discoverFormatTargets, runFormat } from "./index";
+import { discoverFormatTargets, replaceFile, runFormat } from "./index";
 
 const UNFORMATTED = "# Title\n\n- one\n* two\n";
 const FORMATTED = "# Title\n\n- one\n\n* two\n";
@@ -261,5 +261,74 @@ describe("format command", () => {
     await run(dir);
 
     expect(log).toEqual(["No Markdown files found."]);
+  });
+
+  test("portable replaceFile rejects intermediate, leaf, and root directory symlinks and unsafe paths", async () => {
+    const outside = await mkdtemp(join(tmpdir(), "topik-cli-format-outside-"));
+    try {
+      const expected = Buffer.from(UNFORMATTED, "utf8");
+      const next = Buffer.from(FORMATTED, "utf8");
+      const dirLinkType = process.platform === "win32" ? "junction" : "dir";
+
+      await mkdir(join(outside, "b"), { recursive: true });
+      await writeFile(join(outside, "b", "page.md"), expected);
+      await symlink(outside, join(dir, "a"), dirLinkType);
+
+      // Intermediate directory `a` is a symlink while leaf parent `a/b` is a real directory.
+      await expect(
+        replaceFile({ root: dir, path: "a/b/page.md", label: "a/b/page.md" }, expected, next, {
+          anchored: false,
+        }),
+      ).resolves.toBe(false);
+      expect(await readFile(join(outside, "b", "page.md"), "utf8")).toBe(UNFORMATTED);
+      expect(await readdir(join(outside, "b"))).toEqual(["page.md"]);
+
+      // Leaf parent symlink (`real/link/page.md`) is also rejected.
+      await mkdir(join(dir, "real"), { recursive: true });
+      await symlink(join(outside, "b"), join(dir, "real", "link"), dirLinkType);
+      await expect(
+        replaceFile(
+          { root: dir, path: "real/link/page.md", label: "real/link/page.md" },
+          expected,
+          next,
+          { anchored: false },
+        ),
+      ).resolves.toBe(false);
+      expect(await readFile(join(outside, "b", "page.md"), "utf8")).toBe(UNFORMATTED);
+
+      // Root symlink is rejected.
+      await expect(
+        replaceFile(
+          { root: join(dir, "a"), path: "b/page.md", label: "b/page.md" },
+          expected,
+          next,
+          {
+            anchored: false,
+          },
+        ),
+      ).resolves.toBe(false);
+
+      // Real nested directory replaces cleanly in portable mode.
+      await mkdir(join(dir, "nested", "inner"), { recursive: true });
+      await writeFile(join(dir, "nested", "inner", "page.md"), expected);
+      await expect(
+        replaceFile(
+          { root: dir, path: "nested/inner/page.md", label: "nested/inner/page.md" },
+          expected,
+          next,
+          { anchored: false },
+        ),
+      ).resolves.toBe(true);
+      expect(await readFile(join(dir, "nested", "inner", "page.md"), "utf8")).toBe(FORMATTED);
+
+      // Parent-traversal segments are refused before touching the filesystem.
+      await expect(
+        replaceFile({ root: dir, path: "../outside.md", label: "../outside.md" }, expected, next, {
+          anchored: false,
+        }),
+      ).resolves.toBe(false);
+    } finally {
+      await rm(outside, { recursive: true, force: true });
+    }
   });
 });

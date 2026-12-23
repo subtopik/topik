@@ -335,8 +335,8 @@ export function sanitizeTopikContentDiagnostic(
     id,
     type,
     level,
-    message,
     lines,
+    message,
     ...(id.startsWith("topik-code-presentation-") &&
     typeof option === "string" &&
     [

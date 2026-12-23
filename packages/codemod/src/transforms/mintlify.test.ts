@@ -1143,3 +1143,34 @@ describe("CR-only line endings", () => {
     ]);
   });
 });
+
+describe("unterminated tag headers", () => {
+  test.each([
+    ["standalone unclosed opening tag", '<Note title="oops\n', 1, "Unterminated <Note>"],
+    [
+      "unclosed tag after a valid tag prevents partial conversion",
+      '<Tip>OK</Tip>\n\n<Note title="oops\n',
+      3,
+      "Unterminated <Note>",
+    ],
+    [
+      "unclosed quote swallowing subsequent tags",
+      '<Note title="oops\n<Tip>OK</Tip>\n',
+      1,
+      "Unterminated <Note>",
+    ],
+    ["unclosed closing tag", "<Note>\nBody\n</Note\n", 3, "Unterminated </Note>"],
+    [
+      "unclosed CodeGroup closing tag",
+      "<CodeGroup>\n```ts\nx\n```\n</CodeGroup\n",
+      5,
+      "Unterminated </CodeGroup>",
+    ],
+  ])("warns and keeps source unchanged on %s", (_name, source, line, message) => {
+    const result = transformMintlify(source);
+    expect(result).toMatchObject({ content: source, changed: false });
+    expect(result.warnings).toEqual([
+      expect.objectContaining({ line, column: 1, message: expect.stringContaining(message) }),
+    ]);
+  });
+});

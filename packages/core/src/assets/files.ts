@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { execFile } from "node:child_process";
 import { constants, type BigIntStats } from "node:fs";
 import { lstat, open, realpath, stat } from "node:fs/promises";
@@ -1003,10 +1004,12 @@ async function canonicalRootIdentity(
 }
 
 /** Canonical roots of private scratch trees that no ancestor repository describes. */
-const ISOLATED_ROOTS = new Set<string>();
+const ISOLATED_ROOTS = new AsyncLocalStorage<ReadonlySet<string>>();
 
 function isIsolatedRoot(canonicalRoot: string): boolean {
-  for (const root of ISOLATED_ROOTS) {
+  const roots = ISOLATED_ROOTS.getStore();
+  if (roots === undefined) return false;
+  for (const root of roots) {
     // Canonical roots use the platform separator; Windows paths use `\`.
     const below = relative(root, canonicalRoot);
     if (below === "" || (below !== ".." && !below.startsWith(`..${sep}`) && !isAbsolute(below)))
@@ -1019,7 +1022,8 @@ function isIsolatedRoot(canonicalRoot: string): boolean {
  * @internal Read `root` as a tree outside any Git repository while `action` runs. For private
  * scratch directories written from a complete source snapshot: the snapshot is the evidence, so
  * a repository above the temporary directory, and its attributes, must not apply. Attribute
- * files inside the tree still do.
+ * files inside the tree still do. Scoped to the active async context so concurrent operations
+ * neither share isolation nor prematurely clear another operation's scope.
  */
 export async function withIsolatedSourceRoot<T>(
   root: string,
@@ -1027,12 +1031,9 @@ export async function withIsolatedSourceRoot<T>(
 ): Promise<T> {
   // As canonicalRootIdentity does, a root that cannot be resolved stands for itself.
   const canonical = await realpath(root).catch(() => resolve(root));
-  ISOLATED_ROOTS.add(canonical);
-  try {
-    return await action();
-  } finally {
-    ISOLATED_ROOTS.delete(canonical);
-  }
+  const next = new Set(ISOLATED_ROOTS.getStore());
+  next.add(canonical);
+  return await ISOLATED_ROOTS.run(next, action);
 }
 
 async function computeRepositoryEvidence(

@@ -223,6 +223,19 @@ function componentDiagnosticMessage(id: string): string {
 
 /** Component and attribute names follow the tag grammar; anything else is dropped. */
 const DIAGNOSTIC_NAME = /^[a-z][A-Za-z0-9-]{0,63}$/;
+const DIAGNOSTIC_ID = /^(?:[a-z][a-z0-9-]{0,255}|[A-Z][A-Z0-9_]{0,63})$/;
+const DIAGNOSTIC_TYPE = /^[A-Za-z][A-Za-z0-9_-]{0,63}(?:\.[A-Za-z][A-Za-z0-9_-]{0,63})?$/;
+const UNSAFE_DIAGNOSTIC_IDS = new Set(["__proto__", "prototype", "constructor"]);
+const DIAGNOSTIC_LEVELS = new Set<TopikContentDiagnosticLevel>([
+  "debug",
+  "info",
+  "warning",
+  "error",
+  "critical",
+]);
+const DIAGNOSTIC_POSITION_LIMIT = 1_000_000;
+const DIAGNOSTIC_LINES_LIMIT = 32;
+const FALLBACK_DIAGNOSTIC_ID = "topik-validation-failed";
 const DIAGNOSTIC_EXPECTED_VALUE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 const DIAGNOSTIC_EXPECTED_LIMIT = 32;
 const ATTRIBUTE_DIAGNOSTIC_IDS = new Set([
@@ -253,6 +266,39 @@ function isRangeDiagnostic(id: string): boolean {
   return /^topik-[a-z0-9-]+-range$/.test(id);
 }
 
+function safeId(id: unknown): string {
+  return typeof id === "string" && DIAGNOSTIC_ID.test(id) && !UNSAFE_DIAGNOSTIC_IDS.has(id)
+    ? id
+    : FALLBACK_DIAGNOSTIC_ID;
+}
+
+function safeType(type: unknown): string {
+  return typeof type === "string" && DIAGNOSTIC_TYPE.test(type) ? type : "document";
+}
+
+function safeLevel(level: unknown): TopikContentDiagnosticLevel {
+  return typeof level === "string" && DIAGNOSTIC_LEVELS.has(level as TopikContentDiagnosticLevel)
+    ? (level as TopikContentDiagnosticLevel)
+    : "error";
+}
+
+function safeLines(lines: unknown): number[] {
+  if (!Array.isArray(lines)) return [];
+  const result: number[] = [];
+  for (const line of lines) {
+    if (
+      typeof line === "number" &&
+      Number.isSafeInteger(line) &&
+      line > 0 &&
+      line <= DIAGNOSTIC_POSITION_LIMIT
+    ) {
+      result.push(line);
+      if (result.length >= DIAGNOSTIC_LINES_LIMIT) break;
+    }
+  }
+  return result;
+}
+
 function safeExpected(expected: unknown): readonly string[] | undefined {
   if (
     !Array.isArray(expected) ||
@@ -271,32 +317,27 @@ function safeExpected(expected: unknown): readonly string[] | undefined {
 export function sanitizeTopikContentDiagnostic(
   diagnostic: TopikContentDiagnostic,
 ): TopikContentDiagnostic {
-  const message = Object.hasOwn(TOPIK_CONTENT_DIAGNOSTIC_MESSAGES, diagnostic.id)
-    ? TOPIK_CONTENT_DIAGNOSTIC_MESSAGES[diagnostic.id]
-    : componentDiagnosticMessage(diagnostic.id);
-  const file = sanitizeTopikDiagnosticFile(diagnostic.file);
-  const {
-    file: _untrustedFile,
-    message: _untrustedMessage,
-    attribute,
-    variable,
-    option,
-    column,
-    tag,
-    expected,
-    ...safe
-  } = diagnostic;
-  const range = isRangeDiagnostic(diagnostic.id);
-  const safeExpectedValues = EXPECTED_DIAGNOSTIC_IDS.has(diagnostic.id)
-    ? safeExpected(expected)
-    : undefined;
+  const id = safeId(diagnostic.id);
+  const type = safeType(diagnostic.type);
+  const level = safeLevel(diagnostic.level);
+  const lines = safeLines(diagnostic.lines);
+  const message = Object.hasOwn(TOPIK_CONTENT_DIAGNOSTIC_MESSAGES, id)
+    ? TOPIK_CONTENT_DIAGNOSTIC_MESSAGES[id]
+    : componentDiagnosticMessage(id);
+  const file =
+    typeof diagnostic.file === "string" ? sanitizeTopikDiagnosticFile(diagnostic.file) : undefined;
+  const { attribute, variable, option, column, tag, expected } = diagnostic;
+  const range = isRangeDiagnostic(id);
+  const safeExpectedValues = EXPECTED_DIAGNOSTIC_IDS.has(id) ? safeExpected(expected) : undefined;
   // Template and body-variable diagnostics may carry bounded authored context.
-  const template =
-    diagnostic.id.startsWith("topik-template-") || diagnostic.id.startsWith("topik-variable-");
+  const template = id.startsWith("topik-template-") || id.startsWith("topik-variable-");
   return {
-    ...safe,
+    id,
+    type,
+    level,
     message,
-    ...(diagnostic.id.startsWith("topik-code-presentation-") &&
+    lines,
+    ...(id.startsWith("topik-code-presentation-") &&
     typeof option === "string" &&
     [
       "filename",
@@ -315,19 +356,19 @@ export function sanitizeTopikContentDiagnostic(
     ...(typeof column === "number" &&
     Number.isSafeInteger(column) &&
     column > 0 &&
-    column <= 1_000_000
+    column <= DIAGNOSTIC_POSITION_LIMIT
       ? { column }
       : {}),
     ...(file === undefined ? {} : { file }),
-    ...((TAG_DIAGNOSTIC_IDS.has(diagnostic.id) || range) &&
+    ...((TAG_DIAGNOSTIC_IDS.has(id) || range) &&
     typeof tag === "string" &&
     DIAGNOSTIC_NAME.test(tag)
       ? { tag }
       : {}),
-    ...(template && attribute !== undefined && ["title", "alt", "caption"].includes(attribute)
+    ...(template && typeof attribute === "string" && ["title", "alt", "caption"].includes(attribute)
       ? { attribute }
       : {}),
-    ...((ATTRIBUTE_DIAGNOSTIC_IDS.has(diagnostic.id) || range) &&
+    ...((ATTRIBUTE_DIAGNOSTIC_IDS.has(id) || range) &&
     typeof attribute === "string" &&
     DIAGNOSTIC_NAME.test(attribute)
       ? { attribute }

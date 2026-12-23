@@ -334,3 +334,76 @@ test("guide discovery diagnostics keep their own fixed messages", () => {
     expect(safe.message).not.toContain("PRIVATE_VALUE");
   }
 });
+
+test("strips unexpected properties and bounds core diagnostic fields", () => {
+  const inputLines = [1, 0, -3, 2.5, 1_000_001, "4" as unknown as number, 7];
+  const sanitized = sanitizeTopikContentDiagnostic({
+    id: "parse-error",
+    type: "document",
+    level: "error",
+    lines: inputLines,
+    message: "PRIVATE_VALUE",
+    // Extra properties attached upstream must not cross the sanitizer boundary.
+    cause: "PRIVATE_CAUSE",
+    raw: "PRIVATE_SNIPPET",
+    sourcePath: "/Users/private/secret.md",
+  } as TopikContentDiagnostic);
+
+  expect(sanitized).toEqual({
+    id: "parse-error",
+    type: "document",
+    level: "error",
+    message: "Content could not be parsed.",
+    lines: [1, 7],
+  });
+  expect(sanitized.lines).not.toBe(inputLines);
+  expect(JSON.stringify(sanitized)).not.toContain("PRIVATE");
+
+  expect(
+    sanitizeTopikContentDiagnostic({
+      id: "TOPIK_ASSET_PATH_INVALID",
+      type: "figure.darkSrc",
+      level: "error",
+      lines: [2],
+      message: "PRIVATE_VALUE",
+    }),
+  ).toMatchObject({ id: "TOPIK_ASSET_PATH_INVALID", type: "figure.darkSrc", lines: [2] });
+
+  const oversizedLines = Array.from({ length: 40 }, (_, index) => index + 1);
+  expect(
+    sanitizeTopikContentDiagnostic({
+      id: "parse-error",
+      type: "document",
+      level: "error",
+      lines: oversizedLines,
+      message: "",
+    }).lines,
+  ).toHaveLength(32);
+
+  for (const unsafeId of [
+    "Topik Private-children",
+    "constructor",
+    "__proto__",
+    "toString",
+    "bad\nid",
+    "a".repeat(300),
+    "",
+    123 as unknown as string,
+  ]) {
+    const safe = sanitizeTopikContentDiagnostic({
+      id: unsafeId,
+      type: "PRIVATE TYPE",
+      level: "PRIVATE_LEVEL" as TopikContentDiagnostic["level"],
+      lines: "not-an-array" as unknown as number[],
+      message: "PRIVATE_VALUE",
+      file: 42 as unknown as string,
+    });
+    expect(safe).toEqual({
+      id: "topik-validation-failed",
+      type: "document",
+      level: "error",
+      message: "Content validation failed.",
+      lines: [],
+    });
+  }
+});

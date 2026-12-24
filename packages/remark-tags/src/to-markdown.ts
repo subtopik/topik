@@ -208,8 +208,11 @@ export function tagToMarkdown(
           ? "~"
           : "`";
       const fenceLength = marker === "`" ? backtickLength : tildeLength;
+      // A raw leading tilde in the language would lengthen a tilde opening fence.
+      const tildeLanguage = marker === "~" && node.lang?.startsWith("~");
       const encodedHeaderLength =
         headerLength(node.lang ?? "") +
+        (tildeLanguage ? 5 : 0) +
         (reservedCodeHead(node.lang ?? "") ? 5 : 0) +
         (node.meta ? 1 + headerLength(node.meta, true) + (reservedCodeHead(node.meta) ? 5 : 0) : 0);
       const outputLength =
@@ -219,7 +222,9 @@ export function tagToMarkdown(
       // Encode only string-parser-sensitive header characters. Passing a huge
       // fence as `before` to the host's safe() makes its position work quadratic.
       const header =
-        literalCodeHeaderSource(node.lang ?? "") +
+        (tildeLanguage
+          ? `&#x7E;${headerSource(node.lang!.slice(1))}`
+          : literalCodeHeaderSource(node.lang ?? "")) +
         (node.meta ? ` ${literalCodeHeaderSource(node.meta, true)}` : "");
       const fence = marker.repeat(fenceLength);
       return `{% template code %}\n${fence}${header}\n${value ? value + "\n" : ""}${fence}\n{% /template code %}`;

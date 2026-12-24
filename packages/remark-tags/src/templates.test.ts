@@ -741,6 +741,60 @@ describe("caller-built template serialization", () => {
     expect(write(parse(output))).toBe(output);
   });
 
+  test("keeps a language starting with a tilde out of a tilde fence", () => {
+    const tree = parse(code("```", "~js", "````"));
+    expect(tree.children[0]).toMatchObject({ type: "tagCodeTemplate", lang: "~js" });
+    const output = write(tree);
+    expect(output).toBe(code("```", "&#x7E;js", "~~~") + "\n");
+    expect(meaning(parse(output))).toEqual(meaning(tree));
+    expect(write(parse(output))).toBe(output);
+  });
+
+  test.each(
+    ["~js", "~~~", "~", "~`js"].flatMap((lang) =>
+      [null, "copy", "~copy", "`copy"].flatMap((meta) =>
+        ["x", "```", "~~~", "```\n~~~~"].map((value) => ({ lang, meta, value })),
+      ),
+    ),
+  )("round trips code languages starting with a tilde %j", ({ lang, meta, value }) => {
+    const tree = {
+      type: "root",
+      children: [
+        {
+          type: "tagCodeTemplate",
+          lang,
+          meta,
+          template: { type: "topikTextTemplate", segments: [{ type: "literal", value }] },
+        },
+      ],
+    } as unknown as Root;
+    const output = write(tree);
+    expect(meaning(parse(output))).toEqual(meaning(tree));
+    expect(write(parse(output))).toBe(output);
+  });
+
+  test("counts an encoded leading language tilde against the length limit", () => {
+    const tree = (length: number) =>
+      ({
+        type: "root",
+        children: [
+          {
+            type: "tagCodeTemplate",
+            lang: "~js",
+            meta: null,
+            template: {
+              type: "topikTextTemplate",
+              segments: [{ type: "literal", value: "```" + "x".repeat(length - 3) }],
+            },
+          },
+        ],
+      }) as unknown as Root;
+    const overhead = code("", "&#x7E;js", "~~~").length;
+    // The document writer adds a final line ending outside the code template.
+    expect(write(tree(1_000_000 - overhead))).toHaveLength(1_000_001);
+    expect(() => write(tree(1_000_001 - overhead))).toThrow(/limit/);
+  });
+
   test("does not feed long fences into host header escaping and preserves literal metadata", () => {
     const literal = "`".repeat(100_000) + "\n" + "~".repeat(100_000);
     const tree = {

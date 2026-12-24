@@ -139,7 +139,7 @@ A checkout is optional, and Git does not have to be installed: the compiler neve
 - A file must not be inside a submodule or nested worktree below the project directory, or its read fails with `git-submodule`. The project directory itself can be one.
 - The [file rules](#file-rules) apply as well: a regular, non-executable file with a single hard link, reached without symbolic links below the project directory. On Windows, where there are no executable bits, the executable rule does not apply. Symbolic links above the project directory, such as `/home` linking to `/var/home`, are allowed.
 
-The compiler does not see attributes set only in `.git/info/attributes`, in a file named by `core.attributesFile`, or in a `.gitattributes` that is not checked out. It matches patterns case-sensitively, whatever `core.ignoreCase` says, and does not recognize a submodule whose directory has no `.git` entry. A Git LFS pointer is refused by its content in every case.
+The compiler does not see attributes set only in `.git/info/attributes`, in a file named by `core.attributesFile`, or in a `.gitattributes` that is not checked out. It matches patterns case-sensitively, whatever `core.ignoreCase` says, and does not recognize a submodule whose directory has no `.git` entry. On macOS it matches the names of directories above the project in their composed Unicode form, whatever `core.precomposeUnicode` says. A Git LFS pointer is refused by its content in every case.
 
 ## Library usage
 

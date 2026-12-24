@@ -817,14 +817,17 @@ async function isGitRepositoryEntry(path: string): Promise<boolean> {
     if (entry.isFile()) return (await readFileStart(path)).startsWith("gitdir: ");
     if (!entry.isDirectory()) return false;
     const head = join(path, "HEAD");
+    // The Git directory of a linked worktree names the one that holds its objects and refs.
+    const common = await readFileStart(join(path, "commondir")).catch(() => "");
+    const shared = resolve(path, common.replace(/[\r\n]+$/u, ""));
     const [headEntry, objects, refs] = await Promise.all([
       lstat(head),
-      stat(join(path, "objects")),
-      stat(join(path, "refs")),
+      stat(join(shared, "objects")),
+      stat(join(shared, "refs")),
     ]);
     if (!objects.isDirectory() || !refs.isDirectory()) return false;
     if (headEntry.isSymbolicLink()) return (await readlink(head)).startsWith("refs/");
-    return /^(?:ref:\s*refs\/|[0-9a-f]{40})/iu.test(await readFileStart(head));
+    return /^(?:ref:\s*refs\/|[0-9a-fA-F]{40})/u.test(await readFileStart(head));
   } catch {
     return false;
   }
@@ -834,8 +837,8 @@ async function readFileStart(path: string): Promise<string> {
   const handle = await open(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
   try {
     if (!(await handle.stat()).isFile()) return "";
-    const { buffer, bytesRead } = await handle.read(Buffer.alloc(256), 0, 256, 0);
-    return buffer.toString("latin1", 0, bytesRead);
+    const { buffer, bytesRead } = await handle.read(Buffer.alloc(4096), 0, 4096, 0);
+    return buffer.toString("utf8", 0, bytesRead);
   } finally {
     await handle.close().catch(() => undefined);
   }

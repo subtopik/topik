@@ -19,7 +19,6 @@ const CASES: [label: string, files: Record<string, string>, filtered: boolean][]
   ["a value on an unset attribute", { "": `${LFS}*.json -filter=lfs\n` }, false],
   // Git drops the whole line for an invalid or reserved attribute name.
   ["a trailing comment", { "": `${LFS}package.json -filter # exception\n` }, true],
-  ["a reserved name", { "": `${LFS}package.json builtin_x -filter\n` }, true],
   ["a negative pattern", { "": `${LFS}!package.json -filter\n` }, true],
   ["a directory pattern", { "": "docs/ filter=lfs\n" }, false],
   ["a carriage return as a separator", { "": "*.json\rfilter=lfs\n" }, true],
@@ -47,6 +46,26 @@ const CASES: [label: string, files: Record<string, string>, filtered: boolean][]
   ["a redefined macro", { "": "[attr]a filter=lfs\n[attr]a text\n*.json a\n" }, false],
   ["a macro defined below the top", { docs: "[attr]a filter=lfs\n*.json a\n" }, false],
   ["the built-in macro", { "": "*.json binary\n" }, false],
+  [
+    "the built-in macro against a redefined attribute",
+    { "": "[attr]text -filter\n* filter=lfs text\n*.json binary\n" },
+    true,
+  ],
+  [
+    "the built-in macro that blocks a filter",
+    { "": "[attr]text filter=lfs\n* text\n*.json binary\n" },
+    false,
+  ],
+  [
+    "a final carriage return at the length limit",
+    { "": `${LFS}${"package.json -filter".padEnd(2047)}\r` },
+    true,
+  ],
+  [
+    "a final CRLF at the length limit",
+    { "": `${LFS}${"package.json -filter".padEnd(2047)}\r\n` },
+    false,
+  ],
 ];
 
 describe("Git attributes", () => {
@@ -91,6 +110,12 @@ describe("Git attributes", () => {
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+
+  // Git reserves these names since 2.44, so an older Git would disagree.
+  test("drops a line with a reserved name", () => {
+    const rules = parseGitAttributes(Buffer.from(`${LFS}*.json builtin_x -filter\n`), true);
+    expect(hasGitContentFilter([{ rules, path: PATH }])).toBe(true);
   });
 
   test("a long macro chain is evaluated in linear time", () => {

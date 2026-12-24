@@ -12,17 +12,15 @@ import { CompileError } from "./shared";
 const processes = vi.hoisted(() => ({ started: [] as string[] }));
 vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:child_process")>();
-  const refuse = (name: string) => () => {
-    processes.started.push(name);
-    throw new Error(`Unexpected child process: ${name}`);
-  };
+  const refuse = (name: string) =>
+    function () {
+      processes.started.push(name);
+      throw new Error(`Unexpected child process: ${name}`);
+    };
   const guarded = Object.fromEntries(
     Object.entries(actual)
       .filter(([name]) => name !== "default")
-      .map(([name, value]) => [
-        name,
-        typeof value === "function" && name !== "ChildProcess" ? refuse(name) : value,
-      ]),
+      .map(([name, value]) => [name, typeof value === "function" ? refuse(name) : value]),
   );
   return { ...guarded, default: guarded };
 });
@@ -132,7 +130,10 @@ describe("projects in a Git checkout", () => {
     await writeFile(join(dir, ".gitattributes"), "*.yaml filter=lfs\n");
     await writeFile(join(dir, "wiki.json"), '{"id":"docs","title":"Docs","navigation":["intro"]}');
     await writeFile(join(dir, "intro.md"), "# Intro\n");
-    await expect(compileWiki({ dir })).resolves.toMatchObject({ diagnostics: [] });
+    const { diagnostics, resources } = await compileWiki({ dir });
+    expect(diagnostics).toEqual([]);
+    // Without its configuration the project would compile to nothing.
+    expect(resources).not.toEqual([]);
   });
 
   test("follow a symlinked ancestor that is retargeted", async () => {

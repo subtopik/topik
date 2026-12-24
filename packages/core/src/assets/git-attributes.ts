@@ -35,8 +35,11 @@ const FIELD = /[^ \t\r\n]+/g;
 export function parseGitAttributes(bytes: Uint8Array, top: boolean): GitAttributeRule[] {
   const rules: GitAttributeRule[] = [];
   const source = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("latin1");
-  for (const line of source.replace(/^\xef\xbb\xbf/, "").split("\n")) {
-    const rule = parseLine(line.replace(/\r$/, "").split("\0", 1)[0], top);
+  const lines = source.replace(/^\xef\xbb\xbf/, "").split("\n");
+  for (const [index, line] of lines.entries()) {
+    // A carriage return belongs to the line ending only before a line feed.
+    const content = index < lines.length - 1 ? line.replace(/\r$/, "") : line;
+    const rule = parseLine(content.split("\0", 1)[0], top);
     if (rule !== undefined) rules.push(rule);
   }
   return rules;
@@ -105,6 +108,17 @@ function unquote(text: string): { value: string; end: number } | undefined {
   return undefined;
 }
 
+/** The macro Git defines itself. It matters where a file makes one of its attributes a macro. */
+const BINARY_MACRO: GitAttributeRule = {
+  macro: "binary",
+  pattern: "",
+  states: [
+    ["diff", false],
+    ["merge", false],
+    ["text", false],
+  ],
+};
+
 const FILTER_ATTRIBUTES = ["filter", "working-tree-encoding"];
 
 /**
@@ -113,7 +127,7 @@ const FILTER_ATTRIBUTES = ["filter", "working-tree-encoding"];
  * macro gives values only where it is set, and only to attributes that have none yet.
  */
 export function hasGitContentFilter(frames: readonly GitAttributeFrame[]): boolean {
-  const macros = new Map<string, GitAttributeRule>();
+  const macros = new Map([["binary", BINARY_MACRO]]);
   for (const { rules } of frames)
     for (const rule of rules) if (rule.macro !== undefined) macros.set(rule.macro, rule);
   const relevant = (name: string) => FILTER_ATTRIBUTES.includes(name) || macros.has(name);

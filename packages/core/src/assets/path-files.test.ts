@@ -537,9 +537,17 @@ describe("descriptor-anchored filesystem reads", () => {
       expect(await read()).toBe(false);
       await mkdir(join(marker, "objects"));
       await mkdir(join(marker, "refs"));
-      await writeFile(join(marker, "HEAD"), "");
-      expect(await read()).toBe(false);
+      for (const head of ["", "REF: refs/heads/main\n", "ref: elsewhere\n"]) {
+        await writeFile(join(marker, "HEAD"), head);
+        expect(await read()).toBe(false);
+      }
       await writeFile(join(marker, "HEAD"), "ref: refs/heads/main\n");
+      expect(await read()).toBe(true);
+      // Objects and refs may live in a shared directory.
+      await rm(join(marker, "objects"), { recursive: true });
+      await rm(join(marker, "refs"), { recursive: true });
+      expect(await read()).toBe(false);
+      await writeFile(join(marker, "commondir"), "../../.git\n");
       expect(await read()).toBe(true);
       // A linked worktree or a submodule is a checkout of its own.
       await rm(marker, { recursive: true });

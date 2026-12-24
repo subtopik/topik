@@ -141,6 +141,9 @@ describe("content resource boundaries", () => {
       "*a* ".repeat(1_000) + '<a b=">' + "a\n".repeat(100_000) + '">',
     ],
     ["unclosed link titles", "[a](b (c ".repeat(2_000) + "word ".repeat(80_000)],
+    ["unclosed link titles after wrapped destinations", "[a](b\n(c ".repeat(20_000)],
+    ["unclosed link titles in quotes", "[a](\n> b (c ".repeat(12_000)],
+    ["unclosed link titles after a backslash", "[a](b\\ (c ".repeat(20_000)],
     ["escaped link title ends", "[a](b (c \\) ".repeat(2_000) + "word ".repeat(80_000)],
     ["deep inline tags", "{% badge %}".repeat(8_000) + "x" + "{% /badge %}".repeat(8_000)],
     // micromark copies the whole document event list each time container exits move back.
@@ -205,6 +208,27 @@ describe("content resource boundaries", () => {
       "a listing right after dense text with a comparison",
       "*field* ".repeat(1_000) + "x < y, it's > z\n~~~yaml\n" + "- a\n".repeat(8_000) + "~~~\n",
     ],
+    [
+      "a listing with a closer right after an unclosed instruction",
+      "*field* ".repeat(1_000) +
+        "List<? extends N>\n~~~yaml\n" +
+        "- a\n".repeat(8_000) +
+        '- "?>"\n~~~\n',
+    ],
+    [
+      "a listing right after a comparison with a quoted angle",
+      "*field* ".repeat(1_000) +
+        'x<y && op=">"\n~~~yaml\n' +
+        "- a\n".repeat(8_000) +
+        "- >\n  b\n~~~\n",
+    ],
+    [
+      "a listing right after a link",
+      "*field* ".repeat(1_000) + "[guide](intro)\n~~~yaml\n" + "- a\n".repeat(8_000) + "~~~\n",
+    ],
+    ["brackets before parentheses in notation", "f[i](i, i+1] ".repeat(2_000)],
+    ["scans charged in many list items", "- Field: List<? extends N> & more\n".repeat(4_000)],
+    ["scans charged in many cells", "| P |\n| - |\n" + "| [a](b (c & more |\n".repeat(4_000)],
     ["links with parenthesized titles", "[a](b (a title)) ".repeat(4_000)],
   ])("admits %s in linear time", (_label, source) => {
     const started = performance.now();

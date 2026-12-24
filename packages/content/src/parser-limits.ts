@@ -228,6 +228,9 @@ function htmlCloser(source: string, offset: number): string | undefined {
   return /^<![A-Za-z]/.test(source.slice(offset, offset + 3)) ? ">" : undefined;
 }
 
+/** What Markdown counts as whitespace; anything else, such as a no-break space, is content. */
+const blank = (code: number) => code === 32 || code === 9 || code === 10 || code === 13;
+
 /**
  * End of an inline HTML tag at `offset`, whose quoted values may hold `>`; `offset` when there is
  * none. Outside a value a `<` ends the attempt, so at most three attempts read the same
@@ -236,22 +239,65 @@ function htmlCloser(source: string, offset: number): string | undefined {
 function tagEnd(source: string, offset: number, limit: number): number {
   if (!/^<\/?[A-Za-z]/.test(source.slice(offset, offset + 3))) return offset;
   let quote = 0;
-  /** Whether the last character other than whitespace is the `=` before a value. */
-  let value = false;
+  /** After the `=` before a value, or inside a value without quotes. */
+  let value: "start" | "unquoted" | undefined;
   for (let index = offset + 1; index < limit; index++) {
     const code = source.charCodeAt(index);
     if (quote) {
       if (code === quote) quote = 0;
-    } else if (code === 34 || code === 39) {
-      if (!value) return offset;
-      quote = code;
-      value = false;
     } else if (code === 60) return offset;
     else if (code === 62) return index + 1;
-    else if (!whitespace(code)) value = code === 61;
+    else if (blank(code)) {
+      if (value === "unquoted") value = undefined;
+    } else if (value === "start" && (code === 34 || code === 39)) {
+      quote = code;
+      value = undefined;
+    } else if (value) value = "unquoted";
+    else if (code === 61) value = "start";
+    else if (!/[A-Za-z0-9_.:/-]/.test(source[index])) return offset;
   }
   return offset;
 }
+
+/**
+ * Whether the resource whose `(` is at `offset` reaches a parenthesized title, which micromark
+ * then scans for. Anything else after the destination ends the attempt there.
+ */
+function opensTitle(source: string, offset: number): boolean {
+  let index = offset + 1;
+  const skip = () => {
+    const start = index;
+    while (index < source.length && blank(source.charCodeAt(index))) index++;
+    return source.slice(start, index);
+  };
+  // A container prefix may follow a line ending, so the destination cannot be told apart.
+  if (/[\r\n]/.test(skip())) return true;
+  if (source[index] === "<") {
+    for (index++; index < source.length && source[index] !== ">"; index++) {
+      if (/[<\r\n]/.test(source[index])) return false;
+      if (source[index] === "\\" && /[<>\\]/.test(source[index + 1] ?? "")) index++;
+    }
+    index++;
+  } else {
+    // micromark gives up at 32 nested parentheses.
+    let depth = 0;
+    for (; index < source.length; index++) {
+      const code = source.charCodeAt(index);
+      if (blank(code)) break;
+      if (code === 92) {
+        if (/[()\\]/.test(source[index + 1] ?? "")) index++;
+      } else if (code === 40 && ++depth > 32) return false;
+      else if (code === 41 && depth-- === 0) return false;
+    }
+    if (depth > 0) return false;
+  }
+  const between = skip();
+  if (/[\r\n]/.test(between)) while (source[index] === ">" || source[index] === " ") index++;
+  return between !== "" && source[index] === "(";
+}
+
+const PARAGRAPH_END =
+  /^(?:[ \t]*$| {0,3}(?:#{1,6}(?:[ \t]|$)|~{3}|`{3,}[^`]*$|(?:[-+*]|1[.)])[ \t]+[^ \t]))/;
 
 /** Source positions the guard consults, built once per document on first use. */
 function sourceIndex(source: string) {
@@ -264,14 +310,14 @@ function sourceIndex(source: string) {
     if (lineEndings) return lineEndings;
     lineEndings = [];
     terminators = [];
-    // Blank lines and ATX headings (up to three spaces of indentation) end
-    // every paragraph: neither can be lazy paragraph continuation text.
+    // Blank lines, ATX headings, code fences and list items with content that may
+    // interrupt a paragraph (up to three spaces of indentation) end every
+    // paragraph: none can be lazy paragraph continuation text.
     const pattern = /\r\n?|\n/g;
     let start = 0;
     for (let match = pattern.exec(source); ; match = pattern.exec(source)) {
       const end = match ? match.index : source.length;
-      if (/^(?:[ \t]*|[ ]{0,3}#{1,6}(?:[ \t].*)?)$/.test(source.slice(start, end)))
-        terminators.push(start);
+      if (PARAGRAPH_END.test(source.slice(start, end))) terminators.push(start);
       if (!match) break;
       lineEndings.push(match.index);
       start = match.index + match[0].length;
@@ -482,7 +528,7 @@ export function parserLimitSyntax(source: string): Extension {
           // Resource titles may span lines up to the end of the paragraph. A quoted title ends at
           // the quote that opens the next one, but `(` does not end a parenthesized title.
           end = index.paragraphEnd(offset);
-          if (open >= 0) {
+          if (open >= 0 && opensTitle(source, offset + 1)) {
             const close = index.closerEnd(")", offset) ?? source.length;
             state.scan = { from: this.now(), length: close - offset };
           }

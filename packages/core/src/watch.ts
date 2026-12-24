@@ -217,6 +217,9 @@ export async function watch(options: WatchOptions): Promise<Watcher> {
   }
   const fsWatcher = chokidarWatch(dir, {
     ignoreInitial: true,
+    // The compiler never reads through a link inside the project, so watch only the link
+    // itself: its target may be large, unreadable or outside the project.
+    followSymlinks: false,
     // Match only below the watched directory: an ancestor named like an ignored
     // directory (for example a project inside `.topik/`) must not hide the project.
     ignored: [(path) => isIgnoredRelativePath(relative(dir, path))],

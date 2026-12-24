@@ -136,3 +136,18 @@ test("nested YAML insertions keep ambiguous strings, shared values and CRLF inta
   ]);
   expect(replaySourceByteEdits(encodeSource(raw), result.edits)).toEqual(result.bytes);
 });
+
+test("a field and a nested key added at the same offset keep the nested key inside its map", () => {
+  // Frontmatter text has no line break after its last entry; configuration files do.
+  for (const raw of ["title: A\nlabels:\n  a: b", "title: A\nlabels:\n  a: b\n"])
+    for (const updates of [
+      { description: "D", "labels/c": "d" },
+      { "labels/c": "d", description: "D" },
+    ]) {
+      const result = patchSourceFields(raw, updates);
+      expect(decodeSource(result.bytes)).toBe(
+        "title: A\nlabels:\n  a: b\n  c: d\ndescription: D\n",
+      );
+      expect(replaySourceByteEdits(encodeSource(raw), result.edits)).toEqual(result.bytes);
+    }
+});

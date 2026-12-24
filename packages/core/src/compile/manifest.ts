@@ -164,7 +164,10 @@ async function loadTopikManifestInSession(
 export async function discoverManifestSources(
   options: CompileOptions,
 ): Promise<ManifestSourceDescriptor[]> {
-  const manifest = await loadTopikManifest(options.dir);
+  const manifest = await loadTopikManifestInSession(
+    resolve(options.dir),
+    createPortableReadSession(options.fileSafety, options.gitExecutable),
+  );
   return manifestSourceDescriptors(manifest);
 }
 

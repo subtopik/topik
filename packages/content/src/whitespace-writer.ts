@@ -41,10 +41,11 @@ function couldDefine(written: string, lastOnLine: boolean): boolean {
   const open = end === -1 && !lastOnLine;
   // The destination may follow on the next line, but not after the end of the paragraph.
   if (!line) return end !== -1 || open;
-  const destination = /^(?:<[^<>]*>|[^\s<]\S*)/u.exec(line);
+  // Only a space, a tab or the line ending ends a destination; other Unicode whitespace is part of it.
+  const destination = /^(?:<[^<>]*>|[^ \t<][^ \t]*)/u.exec(line);
   if (!destination) return false;
   const rest = line.slice(destination[0].length);
-  if (!rest.trim()) return true;
+  if (/^[ \t]*$/u.test(rest)) return true;
   return /^[ \t]+["'(]/u.test(rest);
 }
 

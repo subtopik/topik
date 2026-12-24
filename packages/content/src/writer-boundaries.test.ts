@@ -221,6 +221,8 @@ test("a shortcut reference that starts a paragraph keeps its colon text", () => 
     ['[note]\\: foo "bar"', '[note]\\: foo "bar"'],
     ["# [note]\\: x&#xa;w", "[note]\\: x\nw\n="],
     ["[note]\\:\n/url", "[note]\\:\n/url"],
+    // A no-break space does not end a destination.
+    ["[note]\\: /a\u00a0b", "[note]\\: /a\u00a0b"],
     // No destination and title can fill the line, so no definition can form.
     ["[note]\\: see the docs", "[note]: see the docs"],
     ["[note]: see the docs", "[note]: see the docs"],

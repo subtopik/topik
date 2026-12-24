@@ -1,4 +1,4 @@
-import { expect, test } from "vite-plus/test";
+import { expect, test, vi } from "vite-plus/test";
 import type { Course } from "@topik/schema/course/v1";
 import type { CourseModule } from "@topik/schema/course-module/v1";
 import type { CoursePage } from "@topik/schema/course-page/v1";
@@ -14,6 +14,9 @@ import {
 } from "./project";
 import { encodeSource, decodeSource, sourceHash } from "./syntax";
 import { resolveSourceCourseContext } from "./course";
+import { resolveCourseNavigation } from "../course-navigation";
+
+vi.mock("../course-navigation", { spy: true });
 
 const cohort = "a".repeat(64);
 const file = (path: string, text: string): SourceTreeFile => ({
@@ -1109,4 +1112,45 @@ test("Course list edits that cannot be made in place rewrite that one list", asy
     };
   });
   expect(replaced).toBe(raw.replace("      - pages/target\n", '      - "pages/replacement"\n'));
+});
+
+test("planning resolves Course navigation a fixed number of times, however many links it has", async () => {
+  const planWithLinks = async (count: number) => {
+    const links = Array.from(
+      { length: count },
+      (_, index) => `[Relative ${index}](./target.md) [Route ${index}](/basics/target)\n`,
+    ).join("\n");
+    const project = await readSourceProject({
+      tree: [
+        file(
+          ".topik.yaml",
+          "version: 1\nnamespace: example/course\nsources: [{kind: course, config: course.yaml}]\n",
+        ),
+        file(
+          "course.yaml",
+          "id: course\ntitle: Course\nslug: course\nmodules:\n  - id: basics\n    title: Basics\n    slug: basics\n    pages: [intro, target]\n",
+        ),
+        file("intro.md", `---\nid: intro\ntitle: Intro\nslug: intro\n---\n# Intro\n\n${links}`),
+        file("target.md", "---\nid: target\ntitle: Target\nslug: target\n---\n# Target\n"),
+      ],
+    });
+    const desired = structuredClone(project.compilation.resources);
+    resource(desired, "CoursePage", "target").spec.slug = "renamed";
+    vi.mocked(resolveCourseNavigation).mockClear();
+    const result = await plan(
+      project,
+      desired,
+      [{ kind: "update", resource: "CoursePage/target" }],
+      {},
+    );
+    expect(result.ok, JSON.stringify(result)).toBe(true);
+    if (!result.ok) throw new Error("expected a plan");
+    const intro = result.plan.changes.find((change) => change.path === "intro.md");
+    // Relative links keep their spelling; each route follows the renamed page.
+    const written = decodeSource(intro!.candidate!.bytes);
+    expect(written.match(/\]\(\.\/target\.md\)/g)).toHaveLength(count);
+    expect(written.match(/\]\(\/basics\/renamed\)/g)).toHaveLength(count);
+    return vi.mocked(resolveCourseNavigation).mock.calls.length;
+  };
+  expect(await planWithLinks(10)).toBe(await planWithLinks(1));
 });

@@ -532,7 +532,9 @@ export async function startDevServer(options: {
     reportGeneration(state);
     reportWatchFailure(state);
   };
-  reportState(watcher.state);
+  // A failure during the initial compile was already reported through onError.
+  watchFailureReported = watchFailureMessage(watcher.state) !== undefined;
+  reportGeneration(watcher.state);
   watcher.on("preview-state", reportState);
 
   let activePort = options.port;

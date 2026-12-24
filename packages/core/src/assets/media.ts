@@ -2,8 +2,12 @@ const MARKUP_INSPECTION_LIMIT = 64 * 1024;
 /** Elements that execute, embed, load, or navigate when bytes are rendered as HTML. */
 const ACTIVE_HTML_ELEMENT =
   /<!doctype\s+html\b|<\/?(?:applet|base|body|embed|form|frame|frameset|head|html|iframe|link|meta|object|portal|script|style)(?:\s|>|\/)/iu;
-/** An `xmlns` or `xmlns:prefix` declaration whose value contains a character or entity reference. */
-const ENCODED_NAMESPACE_DECLARATION = /xmlns[^\s=<>"']*\s*=\s*(?:"[^"<]*&|'[^'<]*&)/u;
+/**
+ * An `xmlns` or `xmlns:prefix` declaration whose value contains a character or entity reference.
+ * It starts a name, so a run of name characters is read once.
+ */
+const ENCODED_NAMESPACE_DECLARATION =
+  /(?<![^\s=<>"'])xmlns[^\s=<>"']*\s*=\s*(?:"[^"<]*&|'[^'<]*&)/u;
 export const TOPIK_UNRESOLVED_ACTIVE_CONTENT_TYPE = "application/x-topik-active-content" as const;
 
 /** Sniff exact bytes conservatively. Unknown safe bytes remain opaque downloads. */
@@ -201,10 +205,11 @@ function classifyMarkupText(text: string, truncated: boolean): string | undefine
  * `javascript:` URL in a link, source, form action or SVG link.
  */
 const EVENT_HANDLER_ATTRIBUTE = /[\s"'/]on[a-z][a-z0-9_-]*\s*=/u;
-// URL parsing strips leading C0 controls and spaces before the scheme, so they are matched.
+// URL parsing strips leading C0 controls and spaces before the scheme, so they are matched. Only
+// a quote separates the two runs, so a run of spaces is read once.
 const JAVASCRIPT_URL_ATTRIBUTE =
   // eslint-disable-next-line no-control-regex
-  /(?:href|src|action|formaction|xlink:href)\s*=\s*["']?[\u0000-\u0020]*javascript:/u;
+  /(?:href|src|action|formaction|xlink:href)\s*=[\s\u0000-\u0020]*(?:["'][\u0000-\u0020]*)?javascript:/u;
 
 /**
  * A tag's text as an HTML parser reads its URLs: character references decoded, and the tabs

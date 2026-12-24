@@ -275,3 +275,34 @@ describe("parseWikiConfig", () => {
     ).toThrow();
   });
 });
+
+describe("navigation depth", () => {
+  const nested = (levels: number) => {
+    let node: unknown = "start";
+    for (let level = 0; level < levels; level++)
+      node = { type: "group", title: "Group", children: [node] };
+    return { id: "docs", title: "Docs", navigation: [node] };
+  };
+
+  test("accepts 32 levels and rejects more with a schema error", () => {
+    expect(() => parseWikiConfig(nested(32))).not.toThrow();
+    for (const levels of [33, 20_000])
+      expect(() => parseWikiConfig(nested(levels))).toThrow(
+        expect.objectContaining({
+          issues: [expect.objectContaining({ code: "custom", path: ["navigation"] })],
+        }),
+      );
+  });
+
+  test("counts the children a group leaves out", () => {
+    let node: unknown = { type: "group", title: "Last" };
+    for (let level = 0; level < 31; level++)
+      node = { type: "group", title: "Group", children: [node] };
+    const config = parseWikiConfig({ id: "docs", title: "Docs", navigation: [node] });
+    expect(parseWikiConfig(config)).toEqual(config);
+    const deeper = { type: "group", title: "Group", children: [node] };
+    expect(() => parseWikiConfig({ id: "docs", title: "Docs", navigation: [deeper] })).toThrow(
+      "Navigation must not nest more than 32 levels",
+    );
+  });
+});

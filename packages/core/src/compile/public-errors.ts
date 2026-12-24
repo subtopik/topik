@@ -19,6 +19,7 @@ const PUBLIC_COMPILE_ERROR_MESSAGES = {
   "file-outside-compilation-root": "Compilation input resolves outside the source root.",
   "frontmatter-invalid": "Document frontmatter is invalid.",
   "document-encoding-invalid": "Document is not valid UTF-8 text.",
+  "document-too-large": "Document is larger than 4 MiB. Split it into smaller documents.",
   "guide-name-invalid":
     "Guide filenames must use lowercase letters, digits and single hyphens before .md or .mdx, such as getting-started.md, and the collection ID plus a hyphen and the filename stem must fit in 63 characters.",
   "guide-duplicate":

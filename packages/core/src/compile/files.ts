@@ -12,6 +12,13 @@ const SAFE_READ_FLAGS =
   (typeof constants.O_NOFOLLOW === "number" ? constants.O_NOFOLLOW : 0) |
   (typeof constants.O_NONBLOCK === "number" ? constants.O_NONBLOCK : 0);
 
+/**
+ * Largest Markdown document that is read. The other limits allow about 4 MB: 1,000,000 characters
+ * of content at up to 3 bytes each, and 1 MiB of frontmatter. Only padding they do not count, such
+ * as spaces after a frontmatter fence, can make an otherwise admissible file larger.
+ */
+export const DOCUMENT_MAX_BYTES = 4 * 1024 * 1024;
+
 export class FileOutsideCompilationRootError extends PublicCompileError {
   constructor(filePath: string, rootDir: string) {
     super("file-outside-compilation-root", safeRelativePath(filePath, rootDir));
@@ -39,9 +46,32 @@ export async function readRegularFileWithinRoot(
 ): Promise<Buffer | string> {
   const handle = await openRegularFileWithinRoot(filePath, rootDir);
   try {
-    return encoding == null ? await handle.readFile() : await handle.readFile({ encoding });
+    const bytes = await readAtMost(handle, DOCUMENT_MAX_BYTES);
+    if (bytes === undefined)
+      throw new PublicCompileError("document-too-large", safeRelativePath(filePath, rootDir));
+    return encoding == null ? bytes : bytes.toString(encoding);
   } finally {
     await handle.close();
+  }
+}
+
+/** The whole file, or `undefined` when it is larger; a file that grows is not read past the limit. */
+async function readAtMost(handle: FileHandle, maxBytes: number): Promise<Buffer | undefined> {
+  const { size } = await handle.stat();
+  if (size > maxBytes) return undefined;
+  // One byte more than expected, so that the read that finds the end needs no second buffer.
+  let buffer = Buffer.allocUnsafe(size + 1);
+  let length = 0;
+  for (;;) {
+    const { bytesRead } = await handle.read(buffer, length, buffer.length - length, length);
+    if (bytesRead === 0) return buffer.subarray(0, length);
+    length += bytesRead;
+    if (length > maxBytes) return undefined;
+    if (length === buffer.length) {
+      const larger = Buffer.allocUnsafe(Math.min(length * 2, maxBytes + 1));
+      buffer.copy(larger, 0, 0, length);
+      buffer = larger;
+    }
   }
 }
 

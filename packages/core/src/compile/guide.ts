@@ -348,8 +348,10 @@ async function readmeDeclaresGuide(dir: string, file: string): Promise<boolean> 
     const raw = decodeUtf8Document(await readRegularFileWithinRoot(join(dir, file), dir), file);
     const { frontmatter } = parseMarkdownFrontmatter(raw, file);
     return typeof frontmatter.id === "string" && typeof frontmatter.slug === "string";
-  } catch {
-    return false;
+  } catch (error) {
+    // Its frontmatter was not read. Reading it as a guide reports the size; leaving it out
+    // could drop a guide without a word.
+    return error instanceof PublicCompileError && error.id === "document-too-large";
   }
 }
 

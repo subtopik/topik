@@ -94,7 +94,12 @@ export async function readConfigurationText(
 export function parseSafeConfigurationYaml(raw: string): unknown {
   if (Buffer.byteLength(raw) > TOPIK_MANIFEST_LIMITS.maxBytes)
     throw new Error("Configuration is too large");
-  const document = parseDocument(raw, { schema: "core", uniqueKeys: true, strict: true });
+  const document = parseDocument(raw, {
+    schema: "core",
+    // The parser compares each key with every earlier one; the walk below uses a set.
+    uniqueKeys: false,
+    strict: true,
+  });
   if (document.errors.length || document.warnings.length) throw new Error("Invalid YAML");
   const pending = [{ node: document.contents, depth: 0 }];
   while (pending.length) {
@@ -119,9 +124,12 @@ export function parseSafeConfigurationYaml(raw: string): unknown {
       throw new Error("Unsupported YAML tag");
     }
     if (isMap(node)) {
+      const keys = new Set<string>();
       for (const pair of node.items) {
         if (!isScalar(pair.key) || typeof pair.key.value !== "string")
           throw new Error("Invalid mapping key");
+        if (keys.has(pair.key.value)) throw new Error("Duplicate mapping key");
+        keys.add(pair.key.value);
         pending.push({ node: pair.value as typeof document.contents, depth: depth + 1 });
       }
     } else if (isSeq(node)) {

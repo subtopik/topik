@@ -243,6 +243,7 @@ is given by path and takes no `--file-safety` option.
 
 - Markdown inputs must be valid UTF-8. Invalid bytes fail with
   `document-encoding-invalid` at that file; the compiler does not replace them.
+- A Markdown file over 4 MiB fails with `document-too-large` at that file.
 - Unknown top-level configuration keys are retained for source tools. A
   top-level key that looks like a misspelling of a known key, such as
   `navigaton` or `Title`, fails with `config-field-unknown`.

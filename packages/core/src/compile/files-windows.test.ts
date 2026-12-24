@@ -24,10 +24,15 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 function filesystem(authoredRoot: string, canonicalRoot: string, canonicalFile: string) {
+  const content = Buffer.from("# Contained\n");
   const fileStat = { isFile: () => true, dev: 1n, ino: 2n };
   const handle = {
-    stat: vi.fn(async () => fileStat),
-    readFile: vi.fn(async () => Buffer.from("# Contained\n")),
+    stat: vi.fn(async (options?: { bigint?: boolean }) =>
+      options?.bigint ? fileStat : { ...fileStat, size: content.length },
+    ),
+    read: vi.fn(async (buffer: Buffer, offset: number, length: number, position: number) => ({
+      bytesRead: content.copy(buffer, offset, position, position + length),
+    })),
     close: vi.fn(async () => {}),
   };
   fs.realpath.mockImplementation(async (path: string) =>
@@ -72,7 +77,7 @@ test.each([
       readRegularFileWithinRoot(`${authoredRoot}\\intro.md`, authoredRoot),
     ).resolves.toEqual(Buffer.from("# Contained\n"));
     expect(fs.open).toHaveBeenCalledExactlyOnceWith(canonicalFile, expect.any(Number));
-    expect(handle.readFile).toHaveBeenCalledOnce();
+    expect(handle.read).toHaveBeenCalled();
     expect(handle.close).toHaveBeenCalledOnce();
   },
 );

@@ -10,6 +10,7 @@ import wikiPageV1Schema from "@topik/schema/wiki-page/v1.json" with { type: "jso
 import { validateTopikContent } from "@topik/content";
 import { validateAssetValue } from "./assets/asset";
 import { isResourceName } from "./resource-names";
+import { exceedsWikiNavigationDepth, WIKI_NAVIGATION_DEPTH_MESSAGE } from "./wiki-navigation-depth";
 import type { TopikAssetDiagnosticId } from "./assets/diagnostics";
 
 // Report every schema violation in a resource, not only the first one.
@@ -144,6 +145,20 @@ export function validateResources(resources: readonly unknown[]): ValidationResu
         resource: getResourceLabel(resource),
         path: "/apiVersion",
         message: `Unsupported ${resource.type} apiVersion: ${resource.apiVersion}`,
+      });
+      continue;
+    }
+
+    // The validator recurses into navigation, so its depth is checked first.
+    if (
+      resource.type === "Wiki" &&
+      exceedsWikiNavigationDepth(ownValue(ownRecord(resource, "spec") ?? {}, "navigation"))
+    ) {
+      errors.push({
+        id: "resource-invalid",
+        resource: getResourceLabel(resource),
+        path: "/spec/navigation",
+        message: WIKI_NAVIGATION_DEPTH_MESSAGE,
       });
       continue;
     }
@@ -340,27 +355,33 @@ export function validateResourceGraph(resources: readonly unknown[]): ResourceGr
 
 /**
  * Call `visit` with the JSON pointer and page name of each page entry in a navigation tree.
- * An array that contains itself (a circular YAML alias) is entered once per path.
+ * An array that contains itself (a circular YAML alias) is entered once per path. The walk keeps
+ * its own stack, because the depth of the tree is not validated here.
  */
 function visitWikiNavigationPages(
-  nodes: readonly unknown[],
+  navigation: readonly unknown[],
   pointer: string,
   visit: (path: string, page: string) => void,
-  active = new Set<readonly unknown[]>(),
 ): void {
-  if (active.has(nodes)) return;
-  active.add(nodes);
-  nodes.forEach((node, position) => {
-    if (!isRecord(node) || Array.isArray(node)) return;
-    const path = `${pointer}/${position}`;
+  const active = new Set<readonly unknown[]>([navigation]);
+  const stack = [{ nodes: navigation, pointer, position: 0 }];
+  for (let list = stack.at(-1); list !== undefined; list = stack.at(-1)) {
+    if (list.position >= list.nodes.length) {
+      active.delete(list.nodes);
+      stack.pop();
+      continue;
+    }
+    const path = `${list.pointer}/${list.position}`;
+    const node = list.nodes[list.position++];
+    if (!isRecord(node) || Array.isArray(node)) continue;
     const page = ownValue(node, "page");
     if (ownValue(node, "type") === "page" && typeof page === "string") visit(`${path}/page`, page);
     const children = ownValue(node, "children");
-    if (Array.isArray(children)) {
-      visitWikiNavigationPages(children, `${path}/children`, visit, active);
+    if (Array.isArray(children) && !active.has(children)) {
+      active.add(children);
+      stack.push({ nodes: children, pointer: `${path}/children`, position: 0 });
     }
-  });
-  active.delete(nodes);
+  }
 }
 
 const CONTENT_RESOURCE_TYPES = new Set(["CoursePage", "Guide", "WikiPage"]);

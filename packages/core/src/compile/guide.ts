@@ -81,8 +81,8 @@ export async function compileGuides(options: CompileGuidesOptions): Promise<Comp
 
 export async function inspectGuides(options: CompileGuidesOptions): Promise<CompileResult> {
   const memo = createContentMemo();
-  // One session shares Git repository evidence across every read of this call.
-  const session = createPortableReadSession(options.fileSafety, options.gitExecutable);
+  // One session reads each file once across this call.
+  const session = createPortableReadSession(options.fileSafety);
   const discovered = await discoverGuides(options, undefined, memo, session);
   const resources = [...standalonePersons(options.persons), ...discovered.resources];
   validateAuthors(resources, discovered.sourcePathsByResource);
@@ -122,10 +122,7 @@ export async function discoverGuides(
   options: CompileGuidesOptions,
   selectedConfig?: LoadedConfig,
   memo: ContentMemo = createContentMemo(),
-  session: PortableReadSession = createPortableReadSession(
-    options.fileSafety,
-    options.gitExecutable,
-  ),
+  session: PortableReadSession = createPortableReadSession(options.fileSafety),
 ): Promise<CompileResourceDiscovery> {
   const dir = configurationDirectory(options.dir, options.configFile);
 
@@ -351,8 +348,10 @@ async function readmeDeclaresGuide(dir: string, file: string): Promise<boolean> 
     const raw = decodeUtf8Document(await readRegularFileWithinRoot(join(dir, file), dir), file);
     const { frontmatter } = parseMarkdownFrontmatter(raw, file);
     return typeof frontmatter.id === "string" && typeof frontmatter.slug === "string";
-  } catch {
-    return false;
+  } catch (error) {
+    // Its frontmatter was not read. Reading it as a guide reports the size; leaving it out
+    // could drop a guide without a word.
+    return error instanceof PublicCompileError && error.id === "document-too-large";
   }
 }
 

@@ -1,52 +1,38 @@
-import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
-import { chmod, chown, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, test, vi } from "vite-plus/test";
-import {
-  createPortableReadSession,
-  findTrustedGitExecutable,
-  readPortableAssetFileInSession,
-} from "../assets/files";
+import { createPortableReadSession, readPortableAssetFileInSession } from "../assets/files";
 import { compile, lint } from "./index";
 import { compileGuides } from "./guide";
 import { compileWiki } from "./wiki";
-import { PublicCompileError } from "./public-errors";
 import { CompileError } from "./shared";
 
-// Count every Git process the compiler starts; the real command still runs.
-const spawned = vi.hoisted(() => ({ commands: [] as string[], executables: [] as string[] }));
+// The compiler must never start a process: a repository's own configuration could choose it.
+// This sees every import of the module, but not a `require` inside a dependency.
+const processes = vi.hoisted(() => ({ started: [] as string[] }));
 vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:child_process")>();
-  return {
-    ...actual,
-    execFile: ((...args: Parameters<typeof actual.execFile>) => {
-      const commandArgs = Array.isArray(args[1]) ? (args[1] as string[]) : [];
-      spawned.commands.push(commandArgs[4] ?? String(args[0]));
-      spawned.executables.push(String(args[0]));
-      return (actual.execFile as (...values: unknown[]) => unknown)(...args);
-    }) as typeof actual.execFile,
-  };
+  const refuse = (name: string) =>
+    function () {
+      processes.started.push(name);
+      throw new Error(`Unexpected child process: ${name}`);
+    };
+  const guarded = Object.fromEntries(
+    Object.entries(actual)
+      .filter(([name]) => name !== "default")
+      .map(([name, value]) => [name, typeof value === "function" ? refuse(name) : value]),
+  );
+  return { ...guarded, default: guarded };
 });
 
-const GIT = "/usr/bin/git";
 const linuxTest = test.skipIf(process.platform !== "linux");
-const gitTest = test.skipIf(process.platform !== "linux" || !existsSync(GIT));
-const rootGitTest = test.skipIf(
-  process.platform !== "linux" || !existsSync(GIT) || process.getuid?.() !== 0,
-);
 const MANIFEST =
   "version: 1\nnamespace: example/portable\nsources:\n  - kind: collection\n    config: collection.yaml\n";
 
 const roots: string[] = [];
-const savedEnvironment = { ...process.env };
 afterEach(async () => {
-  spawned.commands.length = 0;
-  spawned.executables.length = 0;
-  for (const name of Object.keys(process.env))
-    if (!(name in savedEnvironment)) delete process.env[name];
-  Object.assign(process.env, savedEnvironment);
+  expect(processes.started).toEqual([]);
   vi.restoreAllMocks();
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
 });
@@ -70,113 +56,91 @@ async function collectionProject(dir: string, pages: number): Promise<void> {
   }
 }
 
-function git(dir: string, ...args: string[]): void {
-  execFileSync(GIT, ["-C", dir, ...args], { stdio: "ignore" });
+/** The entries that make Git accept a directory as a repository. */
+async function initRepository(dir: string): Promise<void> {
+  await mkdir(join(dir, ".git", "objects"), { recursive: true });
+  await mkdir(join(dir, ".git", "refs"));
+  await writeFile(join(dir, ".git", "HEAD"), "ref: refs/heads/main\n");
 }
 
-describe("Git repository evidence", () => {
-  gitTest("is computed once per compilation, not once per link", async () => {
-    const counts: number[] = [];
-    for (const pages of [1, 30]) {
-      const dir = await temporaryDirectory("topik-git-cost-");
-      await collectionProject(dir, pages);
-      git(dir, "init", "-q");
-      spawned.commands.length = 0;
-      const result = await compile({ dir });
-      expect(result.resources.filter((resource) => resource.type === "Asset")).toHaveLength(1);
-      counts.push(spawned.commands.length);
-    }
-    // Repository discovery and the index are read once; each distinct file read is checked
-    // with one `check-attr` (manifest, collection config and the linked PDF).
-    expect(counts[1]).toBe(counts[0]);
-    expect(counts[0]).toBeLessThanOrEqual(5);
-  });
-
-  gitTest("never runs a command the repository configures as its fsmonitor", async () => {
-    for (const run of [compile, lint]) {
-      const dir = await temporaryDirectory("topik-git-fsmonitor-");
-      await collectionProject(dir, 1);
-      git(dir, "init", "-q");
-      git(dir, "add", "-A");
-      const marker = join(dir, "fsmonitor-ran");
-      git(dir, "config", "core.fsmonitor", `touch '${marker}'; false`);
-
-      await run({ dir });
-      expect(existsSync(marker)).toBe(false);
+describe("projects in a Git checkout", () => {
+  test("compile and lint without starting a process, whatever the repository configures", async () => {
+    const repository = await temporaryDirectory("topik-git-config-");
+    await initRepository(repository);
+    await writeFile(
+      join(repository, ".git", "config"),
+      '[core]\n\tfsmonitor = false\n\tsshCommand = false\n[remote "origin"]\n\tpromisor = true\n',
+    );
+    for (const dir of [repository, join(repository, "docs")]) {
+      await collectionProject(dir, 2);
+      for (const run of [compile, lint])
+        await expect(run({ dir })).resolves.toMatchObject({ diagnostics: [] });
     }
   });
 
-  gitTest("ignores an inherited GIT_DIR meant for another repository", async () => {
-    const repository = await temporaryDirectory("topik-git-dir-");
-    git(repository, "init", "-q");
-    const dir = join(repository, "docs");
-    await collectionProject(dir, 1);
-    process.env.GIT_DIR = ".git";
-    process.env.GIT_WORK_TREE = "/";
-
-    await expect(compile({ dir })).resolves.toMatchObject({ diagnostics: [] });
-  });
-
-  gitTest("compiles beside an unrelated `git lfs track` pattern", async () => {
+  test("compile beside an unrelated `git lfs track` pattern", async () => {
     for (const repository of [true, false]) {
       const dir = await temporaryDirectory("topik-lfs-pattern-");
       await collectionProject(dir, 1);
-      if (repository) git(dir, "init", "-q");
+      if (repository) await initRepository(dir);
       await writeFile(
         join(dir, ".gitattributes"),
-        "design/**/*.psd filter=lfs diff=lfs merge=lfs -text\n",
+        "design/**/*.psd filter=lfs diff=lfs merge=lfs -text\n*.[jJ][pP][gG] filter=lfs\n",
       );
 
       await expect(compile({ dir })).resolves.toMatchObject({ diagnostics: [] });
     }
   });
 
-  gitTest("still refuses a file the recursive pattern filters", async () => {
-    for (const repository of [true, false]) {
-      const dir = await temporaryDirectory("topik-lfs-match-");
-      await collectionProject(dir, 1);
-      if (repository) git(dir, "init", "-q");
-      await writeFile(join(dir, ".gitattributes"), "**/*.yaml filter=lfs\n");
-
-      const error = await compile({ dir }).catch((caught: unknown) => caught);
-      expect(error).toMatchObject({
+  test("refuse a file that attributes in or above the project filter", async () => {
+    const repository = await temporaryDirectory("topik-lfs-match-");
+    await initRepository(repository);
+    const dir = join(repository, "docs");
+    await collectionProject(dir, 1);
+    for (const directory of [repository, dir]) {
+      const attributes = join(directory, ".gitattributes");
+      await writeFile(attributes, "**/*.yaml filter=lfs\n");
+      await expect(compile({ dir })).rejects.toMatchObject({
         id: "config-read-failed",
         location: ".topik.yaml",
         reason: "git-filtered",
       });
+      await rm(attributes);
     }
   });
 
-  gitTest("treats an ancestor `.git` that Git rejects as no repository", async () => {
-    const parent = await temporaryDirectory("topik-broken-git-");
-    await mkdir(join(parent, ".git"));
-    await writeFile(join(parent, ".git", "HEAD"), "ref: refs/heads/main\n");
-    const dir = join(parent, "project");
-    await collectionProject(dir, 1);
-
-    await expect(compile({ dir })).resolves.toMatchObject({ diagnostics: [] });
+  test("notice attributes above the root that change within a session", async () => {
+    const repository = await temporaryDirectory("topik-git-session-");
+    await initRepository(repository);
+    const root = join(repository, "docs");
+    await collectionProject(root, 4);
+    const attributes = join(repository, ".gitattributes");
+    const session = createPortableReadSession();
+    const read = async (path: string) =>
+      (await readPortableAssetFileInSession(session, { root, path })).ok;
+    expect(await read("page-0.md")).toBe(true);
+    await writeFile(attributes, "*.md merge=ours\n");
+    expect(await read("page-1.md")).toBe(true);
+    // The same size, so only the content tells the two apart where timestamps are coarse.
+    await writeFile(attributes, "*.md filter=lfs\n");
+    expect(await read("page-2.md")).toBe(false);
+    await rm(attributes);
+    expect(await read("page-3.md")).toBe(true);
   });
 
-  rootGitTest("explains a worktree that Git refuses for its owner", async () => {
-    const dir = await temporaryDirectory("topik-dubious-");
-    await collectionProject(dir, 1);
-    git(dir, "init", "-q");
-    await chown(dir, 54321, 54321);
-    await chown(join(dir, ".git"), 54321, 54321);
-
-    const error = await compile({ dir }).catch((caught: unknown) => caught);
-    expect(error).toBeInstanceOf(PublicCompileError);
-    expect(error).toMatchObject({
-      id: "config-read-failed",
-      location: ".topik.yaml",
-      reason: "git-repository-untrusted",
-    });
-    expect((error as Error).message).toContain("safe.directory");
-    expect((error as Error).message).not.toContain(dir);
-    expect((error as Error).cause).toBeInstanceOf(AggregateError);
+  test("look for optional files whose names attributes filter", async () => {
+    const dir = await temporaryDirectory("topik-git-optional-");
+    await initRepository(dir);
+    await writeFile(join(dir, ".gitattributes"), "*.yaml filter=lfs\n");
+    await writeFile(join(dir, "wiki.json"), '{"id":"docs","title":"Docs","navigation":["intro"]}');
+    await writeFile(join(dir, "intro.md"), "# Intro\n");
+    const { diagnostics, resources } = await compileWiki({ dir });
+    expect(diagnostics).toEqual([]);
+    // Without its configuration the project would compile to nothing.
+    expect(resources).not.toEqual([]);
   });
 
-  gitTest("re-derives cached evidence when a symlinked ancestor is retargeted", async () => {
+  test("follow a symlinked ancestor that is retargeted", async () => {
     const standalone = await temporaryDirectory("topik-retarget-standalone-");
     const repository = await temporaryDirectory("topik-retarget-repository-");
     const aliases = await temporaryDirectory("topik-retarget-alias-");
@@ -184,118 +148,21 @@ describe("Git repository evidence", () => {
       await mkdir(join(base, "docs"));
       await writeFile(join(base, "docs", "hero.png"), "bytes\n");
     }
-    git(repository, "init", "-q");
+    await initRepository(repository);
     await writeFile(join(repository, ".gitattributes"), "*.png filter=lfs\n");
     const alias = join(aliases, "current");
-    await symlink(standalone, alias, "dir");
+    await symlink(standalone, alias, "junction");
     const session = createPortableReadSession();
     const options = { root: join(alias, "docs"), path: "hero.png" };
     expect(await readPortableAssetFileInSession(session, options)).toMatchObject({ ok: true });
 
     await rm(alias);
-    await symlink(repository, alias, "dir");
+    await symlink(repository, alias, "junction");
     expect(await readPortableAssetFileInSession(session, options)).toMatchObject({
       ok: false,
       diagnostics: [{ id: "TOPIK_ASSET_FILE_TYPE_UNSUPPORTED" }],
     });
   });
-
-  linuxTest("finds Git only in trusted, non-writable locations", async () => {
-    const dir = await temporaryDirectory("topik-git-locations-");
-    const writable = join(dir, "writable-git");
-    const plain = join(dir, "plain-git");
-    const trusted = join(dir, "trusted-git");
-    await writeFile(writable, "#!/bin/sh\n");
-    await chmod(writable, 0o777);
-    await writeFile(plain, "data\n");
-    await chmod(plain, 0o644);
-    await writeFile(trusted, "#!/bin/sh\n");
-    await chmod(trusted, 0o755);
-
-    expect(await findTrustedGitExecutable([join(dir, "missing"), writable, plain])).toBe(undefined);
-    expect(await findTrustedGitExecutable([writable, plain, trusted])).toBe(trusted);
-  });
-
-  gitTest("runs a configured Git executable for every Git command", async () => {
-    const tools = await temporaryDirectory("topik-git-tools-");
-    // A link elsewhere stands in for a Git installed outside the fixed locations.
-    const configured = join(tools, "git");
-    await symlink(GIT, configured);
-    const dir = await temporaryDirectory("topik-git-configured-");
-    await collectionProject(dir, 1);
-    git(dir, "init", "-q");
-    spawned.executables.length = 0;
-
-    await expect(compile({ dir, gitExecutable: configured })).resolves.toMatchObject({
-      diagnostics: [],
-    });
-    expect(spawned.executables.length).toBeGreaterThan(0);
-    expect(new Set(spawned.executables)).toEqual(new Set([configured]));
-  });
-
-  gitTest("refuses a configured Git executable that fails the trust checks", async () => {
-    const tools = await temporaryDirectory("topik-git-untrusted-");
-    const writable = join(tools, "git");
-    await writeFile(writable, "#!/bin/sh\n");
-    await chmod(writable, 0o777);
-    const dir = await temporaryDirectory("topik-git-configured-");
-    await collectionProject(dir, 1);
-    git(dir, "init", "-q");
-
-    const error = await compile({ dir, gitExecutable: writable }).catch((caught) => caught);
-    expect(error).toMatchObject({
-      id: "config-read-failed",
-      location: ".topik.yaml",
-      reason: "git-evidence-unavailable",
-    });
-    expect((error as Error).message).not.toContain(tools);
-    expect(spawned.executables).toEqual([]);
-    // Outside a checkout Git is never run, so the configured path is not consulted.
-    const plain = await temporaryDirectory("topik-git-none-");
-    await collectionProject(plain, 1);
-    await expect(compile({ dir: plain, gitExecutable: writable })).resolves.toMatchObject({
-      diagnostics: [],
-    });
-  });
-
-  gitTest("keeps repository evidence separate per configured Git executable", async () => {
-    const tools = await temporaryDirectory("topik-git-session-tools-");
-    const trusted = join(tools, "git");
-    await symlink(GIT, trusted);
-    const writable = join(tools, "writable-git");
-    await writeFile(writable, "#!/bin/sh\n");
-    await chmod(writable, 0o777);
-    const dir = await temporaryDirectory("topik-git-session-");
-    await collectionProject(dir, 1);
-    git(dir, "init", "-q");
-    const read = (session: ReturnType<typeof createPortableReadSession>, gitExecutable: string) =>
-      readPortableAssetFileInSession(session, { root: dir, path: "manual.pdf", gitExecutable });
-    const refused = {
-      ok: false,
-      diagnostics: [{ message: "Configured Git executable was not found or is not trusted" }],
-    };
-
-    // A failure under an untrusted executable is not reused for a trusted one.
-    const first = createPortableReadSession();
-    expect(await read(first, writable)).toMatchObject(refused);
-    expect(await read(first, trusted)).toMatchObject({ ok: true });
-    // Evidence proven with a trusted executable does not excuse an untrusted one.
-    const second = createPortableReadSession();
-    expect(await read(second, trusted)).toMatchObject({ ok: true });
-    expect(await read(second, writable)).toMatchObject(refused);
-    expect(spawned.executables).not.toContain(writable);
-  });
-
-  test.each(["git", "", "relative/git", "/usr/bin/git\0", 42])(
-    "rejects the malformed Git executable %j",
-    async (gitExecutable) => {
-      const dir = await temporaryDirectory("topik-git-malformed-");
-      await collectionProject(dir, 1);
-      await expect(compile({ dir, gitExecutable: gitExecutable as string })).rejects.toThrow(
-        new TypeError("gitExecutable must be an absolute path to a Git executable"),
-      );
-    },
-  );
 });
 
 describe("portable read diagnostics", () => {
@@ -424,9 +291,17 @@ test("a read that throws is reported to its caller only and is not cached", asyn
   try {
     await writeFile(join(dir, "a.txt"), "text\n");
     const session = createPortableReadSession();
-    const read = () =>
-      readPortableAssetFileInSession(session, { root: dir, path: "a.txt", gitExecutable: "git" });
-    await expect(read()).rejects.toThrow(TypeError);
+    // The session reads the limit for its key first, then the reader does.
+    let accesses = 0;
+    const options = {
+      root: dir,
+      path: "a.txt",
+      get maxBytes(): number {
+        if (++accesses > 1) throw new TypeError("limit unavailable");
+        return 1024;
+      },
+    };
+    await expect(readPortableAssetFileInSession(session, options)).rejects.toThrow(TypeError);
     // Let any detached handler settle; an unhandled rejection would fail this test.
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(session.reads.size).toBe(0);

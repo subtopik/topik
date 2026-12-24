@@ -546,3 +546,40 @@ test("the coordinator replay and verification primitives are public", () => {
   expect(PublicPlanningError).toBe(SourcePlanningError);
   expect(PublicTreeError).toBe(SourceTreeError);
 });
+
+test("one update adds a top-level field and a label when labels is the last entry", async () => {
+  const frontmatter = await plan(
+    [
+      manifest("collection", "collection.yaml"),
+      file("collection.yaml", collection),
+      file("post.md", "---\nid: p\ntitle: A\nlabels:\n  a: b\n---\nx\n"),
+    ],
+    (desired) => {
+      guide(desired).spec.description = "D";
+      guide(desired).labels = { a: "b", c: "d" };
+      return [{ kind: "update", resource: "Guide/p" }];
+    },
+  );
+  expect(frontmatter.result.ok, JSON.stringify(frontmatter.result)).toBe(true);
+  expect(frontmatter.written("post.md")).toBe(
+    "---\nid: p\ntitle: A\nlabels:\n  a: b\n  c: d\ndescription: D\n---\nx\n",
+  );
+
+  const config = await plan(
+    [
+      manifest("wiki", "wiki.yaml"),
+      file("wiki.yaml", "id: docs\ntitle: Docs\nnavigation: [index]\nlabels:\n  a: b\n"),
+      file("index.md", "# Home\n"),
+    ],
+    (desired) => {
+      const wiki = desired.find((resource): resource is Wiki => resource.type === "Wiki")!;
+      wiki.spec.description = "D";
+      wiki.labels = { a: "b", c: "d" };
+      return [{ kind: "update", resource: "Wiki/docs" }];
+    },
+  );
+  expect(config.result.ok, JSON.stringify(config.result)).toBe(true);
+  expect(config.written("wiki.yaml")).toBe(
+    "id: docs\ntitle: Docs\nnavigation: [index]\nlabels:\n  a: b\n  c: d\ndescription: D\n",
+  );
+});

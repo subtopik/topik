@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import {
   copyFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -198,7 +199,10 @@ function verifyPackedTypeBoundaries() {
       );
     }
 
-    symlinkSync(join(root, "node_modules", "zod"), join(modules, "zod"), "dir");
+    // Only core depends on zod, so the workspace root has no link to it.
+    const zod = join(coreRoot, "node_modules", "zod");
+    if (!existsSync(zod)) throw new Error("The zod dependency of core is not installed");
+    symlinkSync(zod, join(modules, "zod"), "dir");
     writeFileSync(
       join(temporary, "package.json"),
       `${JSON.stringify({ private: true, type: "module" }, null, 2)}\n`,

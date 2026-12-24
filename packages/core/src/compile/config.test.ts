@@ -2,7 +2,11 @@ import { link, mkdir, mkdtemp, open, realpath, rm, symlink, writeFile } from "no
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
-import { readExactConfigFile, readOptionalConfigFileWithPath } from "./config";
+import {
+  parseSafeConfigurationYaml,
+  readExactConfigFile,
+  readOptionalConfigFileWithPath,
+} from "./config";
 import { compileGuides } from "./guide";
 import { PublicCompileError } from "./public-errors";
 import { compileWiki } from "./wiki";
@@ -139,14 +143,16 @@ describe("compile config helpers", () => {
     await writeFile(join(dir, "wiki.yaml"), "id: docs\ntitle: Docs\nnavigation: [intro]\n");
     await writeFile(join(dir, "collection.yaml"), "id: guides\ntitle: Guides\n");
     await writeFile(join(dir, "intro.md"), "# Intro\n");
-    // A malformed Git executable is refused before any read, proving the option is used.
-    for (const compileSource of [compileWiki, compileGuides])
-      await expect(compileSource({ dir, gitExecutable: "relative/git" })).rejects.toThrow(
-        TypeError,
-      );
-    await expect(compileWiki({ dir, fileSafety: "portable" })).resolves.toMatchObject({
-      diagnostics: [],
-    });
+    // Without anchored traversal, "anchored" refuses every project file read.
+    const platform = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+    try {
+      for (const compileSource of [compileWiki, compileGuides])
+        await expect(compileSource({ dir, fileSafety: "anchored" })).rejects.toMatchObject({
+          reason: "platform-unsupported",
+        });
+    } finally {
+      platform.mockRestore();
+    }
   });
 
   async function expectUnsupported(action: () => Promise<unknown>, location: string) {
@@ -236,5 +242,29 @@ describe("compile config helpers", () => {
     } finally {
       await rm(external, { recursive: true, force: true });
     }
+  });
+});
+
+describe("mapping keys", () => {
+  test.each(["a: 1\nb: 2\na: 3\n", "x: {a: 1, a: 2}\n", 'x:\n  - a: 1\n    "a": 2\n'])(
+    "rejects a duplicate in %j",
+    (raw) => {
+      expect(() => parseSafeConfigurationYaml(raw)).toThrow("Duplicate mapping key");
+    },
+  );
+
+  test("accepts the same key in different mappings", () => {
+    expect(parseSafeConfigurationYaml("a: {b: 1}\nb: {b: 2}\n")).toEqual({
+      a: { b: 1 },
+      b: { b: 2 },
+    });
+  });
+
+  test("reads a mapping with many keys in linear time", () => {
+    const keys = Array.from({ length: 40_000 }, (_, index) => `  k${index}: 1\n`).join("");
+    const started = performance.now();
+    parseSafeConfigurationYaml(`x:\n${keys}`);
+    // Comparing each key with all others took 5 to 20 seconds.
+    expect(performance.now() - started).toBeLessThan(2_500);
   });
 });

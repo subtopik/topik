@@ -4,6 +4,10 @@ import { DEFAULT_ASSET_DIRECTORY, sourceAssetsConfigSchema } from "./assets";
 import { rejectMisspelledKeys } from "./misspelled-keys";
 import wikiV1Schema from "@topik/schema/wiki/v1.json" with { type: "json" };
 import { sourceLabelsSchema, pageSourcePathSchema } from "./source-metadata";
+import {
+  exceedsWikiNavigationDepth,
+  WIKI_NAVIGATION_DEPTH_MESSAGE,
+} from "../wiki-navigation-depth";
 import { RESOURCE_NAME_MAX_LENGTH, RESOURCE_NAME_PATTERN, SLUG_PATTERN } from "../resource-names";
 
 const wikiNavIconPattern = new RegExp(wikiV1Schema.$defs.groupNode.properties.icon.pattern);
@@ -337,5 +341,21 @@ export type WikiConfig = z.infer<typeof wikiConfigSchema>;
 
 export function parseWikiConfig(raw: unknown): WikiConfig {
   rejectMisspelledKeys(raw, Object.keys(wikiConfigSchema.shape));
-  return wikiConfigSchema.parse(raw);
+  checkNavigationDepth((raw as { navigation?: unknown } | null | undefined)?.navigation);
+  const config = wikiConfigSchema.parse(raw);
+  // Parsing adds the empty `children` that a group may leave out, which is one more level.
+  checkNavigationDepth(config.navigation);
+  return config;
+}
+
+function checkNavigationDepth(navigation: unknown): void {
+  if (!exceedsWikiNavigationDepth(navigation)) return;
+  throw new z.ZodError([
+    {
+      code: "custom",
+      path: ["navigation"],
+      message: WIKI_NAVIGATION_DEPTH_MESSAGE,
+      input: undefined,
+    },
+  ]);
 }

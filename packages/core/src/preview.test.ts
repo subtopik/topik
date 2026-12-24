@@ -66,6 +66,19 @@ describe("parsePreviewConnectFragment", () => {
   });
 });
 
+describe("previewServerOrigin", () => {
+  test.each([
+    [50001, "http://127.0.0.1:50001"],
+    [81, "http://127.0.0.1:81"],
+    // URL parsers and browsers leave the default port out of an origin.
+    [80, "http://127.0.0.1"],
+  ])("returns the normalized origin for port %i", (port, expected) => {
+    const origin = previewServerOrigin(port);
+    expect(origin).toBe(expected);
+    expect(new URL(origin).origin).toBe(origin);
+  });
+});
+
 describe("pairPreview", () => {
   const origin = previewServerOrigin(50001);
   const reply = (status: number, body: unknown, headers: Record<string, string> = {}) =>

@@ -487,3 +487,25 @@ describe("active markup in other spellings", () => {
     );
   });
 });
+
+describe("markup inspection time", () => {
+  // Each took between 0.4 and 2 seconds when two parts of a pattern could match the same run.
+  test.each([
+    ["spaces before a URL", `x <a xlink:href=${" ".repeat(64_000)}>`],
+    ["repeated namespace names", `<?xml version="1.0"?><a ${"xmlns".repeat(12_800)}`],
+  ])("is linear in %s", (_case, markup) => {
+    const started = performance.now();
+    expect(sniffPortableMediaType(text(markup))).toBe("application/octet-stream");
+    expect(performance.now() - started).toBeLessThan(200);
+  });
+
+  test.each([
+    `x <a href = " \u0001 javascript:alert(1)">`,
+    `x <a href=\u0001 javascript:alert(1)>`,
+    `x <a xlink:href='javascript:alert(1)'>`,
+    `<?xml version="1.0"?><a xmlns:b="&#104;ttp://www.w3.org/1999/xhtml"/>`,
+    `<?xml version="1.0"?><a b="c"xmlns = '&#104;ttp://www.w3.org/1999/xhtml'/>`,
+  ])("still finds active content in %j", (markup) => {
+    expect(sniffPortableMediaType(text(markup))).toBe("text/html");
+  });
+});

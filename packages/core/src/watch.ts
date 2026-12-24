@@ -4,7 +4,7 @@ import { relative, resolve } from "node:path";
 import { watch as chokidarWatch } from "chokidar";
 import { compile, type CompileValidationOptions } from "./compile";
 import type { AssetPayload } from "./compile/assets";
-import { validateGitExecutableOption, type FileSafety } from "./assets/files";
+import type { FileSafety } from "./assets/files";
 import { createContentMemo } from "./compile/content-memo";
 import { TOPIK_PREVIEW_PROTOCOL, type PreviewState } from "./preview";
 import {
@@ -21,8 +21,6 @@ export interface WatchOptions {
   validation?: CompileValidationOptions;
   /** File read safety passed to every compilation; see `CompileOptions.fileSafety`. */
   fileSafety?: FileSafety;
-  /** Git executable passed to every compilation; see `CompileOptions.gitExecutable`. */
-  gitExecutable?: string;
   /**
    * Milliseconds without filesystem notifications before a recompilation starts: an integer
    * from 0 to 2147483647 (the `setTimeout` maximum). Defaults to
@@ -95,8 +93,6 @@ function freeze<T>(value: T): T {
 export async function watch(options: WatchOptions): Promise<Watcher> {
   const dir = resolve(options.dir);
   const debounceMs = watchDebounceMs(options.debounceMs);
-  // Fail before watching rather than on every compilation.
-  validateGitExecutableOption(options.gitExecutable);
   const emitter = new EventEmitter();
   // Every connected preview client listens, so the default limit of 10 is not a leak signal.
   emitter.setMaxListeners(0);
@@ -162,7 +158,6 @@ export async function watch(options: WatchOptions): Promise<Watcher> {
             dir,
             validation: options.validation,
             fileSafety: options.fileSafety,
-            gitExecutable: options.gitExecutable,
             contentMemo,
           });
         } finally {
@@ -217,6 +212,9 @@ export async function watch(options: WatchOptions): Promise<Watcher> {
   }
   const fsWatcher = chokidarWatch(dir, {
     ignoreInitial: true,
+    // The compiler never reads through a link inside the project, so watch only the link
+    // itself: its target may be large, unreadable or outside the project.
+    followSymlinks: false,
     // Match only below the watched directory: an ancestor named like an ignored
     // directory (for example a project inside `.topik/`) must not hide the project.
     ignored: [(path) => isIgnoredRelativePath(relative(dir, path))],

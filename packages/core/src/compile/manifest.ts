@@ -164,7 +164,10 @@ async function loadTopikManifestInSession(
 export async function discoverManifestSources(
   options: CompileOptions,
 ): Promise<ManifestSourceDescriptor[]> {
-  const manifest = await loadTopikManifest(options.dir);
+  const manifest = await loadTopikManifestInSession(
+    resolve(options.dir),
+    createPortableReadSession(options.fileSafety),
+  );
   return manifestSourceDescriptors(manifest);
 }
 
@@ -190,10 +193,10 @@ function manifestSourceDescriptors(manifest: TopikManifest): ManifestSourceDescr
  * file is left out. Fails as compilation does when the manifest or a configuration is invalid.
  */
 export async function listManifestDocuments(
-  options: Pick<CompileOptions, "dir" | "fileSafety" | "gitExecutable">,
+  options: Pick<CompileOptions, "dir" | "fileSafety">,
 ): Promise<string[]> {
   const root = resolve(options.dir);
-  const session = createPortableReadSession(options.fileSafety, options.gitExecutable);
+  const session = createPortableReadSession(options.fileSafety);
   const manifest = await loadTopikManifestInSession(root, session);
   const documents = new Set<string>();
   for (const source of manifestSourceDescriptors(manifest)) {
@@ -259,8 +262,8 @@ async function runManifest(
     failures.push({ error });
   };
   const root = resolve(options.dir);
-  // One session shares Git repository evidence across every portable read of this build.
-  const session = createPortableReadSession(options.fileSafety, options.gitExecutable);
+  // One session reads each file once across this build.
+  const session = createPortableReadSession(options.fileSafety);
   // Repeated admission and analysis of the same document text is shared within this call, and
   // with earlier calls when the caller keeps a memo across them.
   const memo = options.contentMemo ?? createContentMemo();

@@ -1,0 +1,12 @@
+# expect: /spec/navigation/0 oneOf via pageNode
+# expect: /spec/navigation/0/sourcePath pattern
+apiVersion: v1
+type: Wiki
+name: docs
+spec:
+  title: Docs
+  navigation:
+    - type: page
+      page: intro
+      slug: intro
+      sourcePath: "a\u2028/../etc/passwd"

@@ -19,6 +19,7 @@ const PUBLIC_COMPILE_ERROR_MESSAGES = {
   "file-outside-compilation-root": "Compilation input resolves outside the source root.",
   "frontmatter-invalid": "Document frontmatter is invalid.",
   "document-encoding-invalid": "Document is not valid UTF-8 text.",
+  "document-too-large": "Document is larger than 4 MiB. Split it into smaller documents.",
   "guide-name-invalid":
     "Guide filenames must use lowercase letters, digits and single hyphens before .md or .mdx, such as getting-started.md, and the collection ID plus a hyphen and the filename stem must fit in 63 characters.",
   "guide-duplicate":
@@ -50,14 +51,10 @@ const PUBLIC_COMPILE_ERROR_REASONS = {
     "Git applies a content filter (such as Git LFS) or working-tree encoding to the file, or a .gitattributes rule that may apply to it cannot be evaluated; remove that attribute for the file.",
   "git-submodule":
     "The file is inside a Git submodule or nested Git worktree; compile that checkout separately.",
-  "git-evidence-unavailable":
-    'The file is inside a Git worktree, but Git could not confirm it is a plain unfiltered file; check that Git is installed in one of the trusted locations for this platform, listed under "Inside a Git checkout" in the manifest documentation, and that the worktree is intact.',
-  "git-repository-untrusted":
-    "The file is inside a Git worktree owned by another user, which Git refuses to inspect; compile as the owner of the worktree or add it to Git's safe.directory setting.",
   "platform-unsupported":
     "This platform cannot prove descriptor-anchored no-follow reads, which anchored file safety requires; use portable file safety on a workspace you trust, or run on Linux.",
   "changed-during-read":
-    "The file or its Git evidence changed while it was read; retry once the source tree is stable.",
+    "The file or its surrounding directories changed while it was read; retry once the source tree is stable.",
 } as const;
 
 /** Stable, sanitized cause category of a public read failure. */

@@ -5,6 +5,7 @@ import {
   serializeTopikResourceReference,
   type TopikNavigationReference,
 } from "@topik/content";
+import type { Course } from "@topik/schema/course/v1";
 import type { Wiki } from "@topik/schema/wiki/v1";
 import type { Resource } from "../resource";
 import { resolveWikiContentHref, resolveWikiNavigation } from "../wiki-navigation";
@@ -58,6 +59,47 @@ function wikiNavigationOf(
   return resolved;
 }
 
+const resolvedCourseNavigations = new WeakMap<
+  ReadonlyMap<string, Resource>,
+  WeakMap<ReadonlyMap<string, string>, Map<Course, ReturnType<typeof resolveCourseNavigation>>>
+>();
+
+/**
+ * A Course's resolved navigation, computed once per resource map and path map, for the same
+ * reason as {@link wikiNavigationOf}. Original and current paths differ, so both maps matter.
+ */
+function courseNavigationOf(
+  course: Course,
+  config: string,
+  resources: ReadonlyMap<string, Resource>,
+  paths: ReadonlyMap<string, string>,
+): ReturnType<typeof resolveCourseNavigation> {
+  let byPaths = resolvedCourseNavigations.get(resources);
+  if (byPaths === undefined) {
+    byPaths = new WeakMap();
+    resolvedCourseNavigations.set(resources, byPaths);
+  }
+  let byCourse = byPaths.get(paths);
+  if (byCourse === undefined) {
+    byCourse = new Map();
+    byPaths.set(paths, byCourse);
+  }
+  let resolved = byCourse.get(course);
+  if (resolved === undefined) {
+    const directory = posix.dirname(config);
+    resolved = resolveCourseNavigation(
+      sourceCourseContext(
+        [...resources.values()],
+        course,
+        paths,
+        directory === "." ? "" : directory,
+      ),
+    );
+    byCourse.set(course, resolved);
+  }
+  return resolved;
+}
+
 function sourcePublicRouteTarget(
   resource: ContentResource,
   href: string,
@@ -77,10 +119,7 @@ function sourcePublicRouteTarget(
   const course = resources.get(`Course/${courseName(resource, resources)}`);
   const config = course && paths.get(`Course/${course.name}`);
   if (course?.type !== "Course" || !config) return undefined;
-  const directory = posix.dirname(config);
-  const navigation = resolveCourseNavigation(
-    sourceCourseContext([...resources.values()], course, paths, directory === "." ? "" : directory),
-  );
+  const navigation = courseNavigationOf(course, config, resources, paths);
   const page = resolveDeclaredPublicRoute(href, navigation.pageByRoute);
   const target = page && resources.get(`CoursePage/${page.page}`);
   return target?.type === "CoursePage" ? target : undefined;
@@ -393,15 +432,7 @@ export function restoreSourceResourceReferences(
         const course = desired.get(`Course/${courseName(resource, desired)}`);
         const configPath = course && paths.get(`Course/${course.name}`);
         if (course?.type === "Course" && configPath) {
-          const directory = posix.dirname(configPath);
-          const navigation = resolveCourseNavigation(
-            sourceCourseContext(
-              [...desired.values()],
-              course,
-              paths,
-              directory === "." ? "" : directory,
-            ),
-          );
+          const navigation = courseNavigationOf(course, configPath, desired, paths);
           const current = resolveCourseContentHref(saved.href, resource.name, navigation);
           unchangedContext =
             !shadowed() &&

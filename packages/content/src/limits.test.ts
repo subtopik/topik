@@ -132,6 +132,19 @@ describe("content resource boundaries", () => {
     ["undefined full references", "[a][b]".repeat(16_666)],
     ["unclosed resources", "[a](".repeat(25_000)],
     ["nested images", "![".repeat(100_000) + "a" + "](b)".repeat(100_000)],
+    ["unclosed declarations", "x " + "<!A ".repeat(12_500)],
+    ["unclosed comments", "x " + "<!--a> ".repeat(12_500)],
+    ["unclosed processing instructions", "x " + "<?a> ".repeat(12_500)],
+    ["unclosed CDATA sections", "x " + "<![CDATA[a> ".repeat(12_500)],
+    [
+      "emphasis before a multi-line quoted attribute",
+      "*a* ".repeat(1_000) + '<a b=">' + "a\n".repeat(100_000) + '">',
+    ],
+    ["unclosed link titles", "[a](b (c ".repeat(2_000) + "word ".repeat(80_000)],
+    ["unclosed link titles after wrapped destinations", "[a](b\n(c ".repeat(20_000)],
+    ["unclosed link titles in quotes", "[a](\n> b (c ".repeat(12_000)],
+    ["unclosed link titles after a backslash", "[a](b\\ (c ".repeat(20_000)],
+    ["escaped link title ends", "[a](b (c \\) ".repeat(2_000) + "word ".repeat(80_000)],
     ["deep inline tags", "{% badge %}".repeat(8_000) + "x" + "{% /badge %}".repeat(8_000)],
     // micromark copies the whole document event list each time container exits move back.
     ["lazy quote lines", "> a\nb\n".repeat(20_000)],
@@ -167,6 +180,84 @@ describe("content resource boundaries", () => {
     ]) {
       expect(parseDocument(source).ok).toBe(true);
     }
+  });
+
+  test.each([
+    ["list markers in a code line", "```\n" + "- ".repeat(100_000) + "x\n```\n\nText."],
+    [
+      "blank code lines after list markers",
+      "```\n" + "1. ".repeat(50_000) + "x\n" + "\n".repeat(200_000) + "```\n\nText.",
+    ],
+    ["nested lists in code", "```yaml\n" + "- a\n  - b\n".repeat(12_000) + "```\n\nText."],
+    [
+      "list markers in a paragraph",
+      "x\n" + "2. ".repeat(50_000) + "x\n" + "\n".repeat(200_000) + "Text.",
+    ],
+    ["spaces inside a heading with an ID", "# a" + " ".repeat(200_000) + "b {% #id %}\n"],
+    ["wildcard generics in a list", "- Field: List<? extends Number>\n".repeat(4_000)],
+    [
+      "link punctuation in table cells",
+      "| Pattern | Meaning |\n| --- | --- |\n" + "| ]( | Separator |\n".repeat(4_000),
+    ],
+    ["unclosed titles in table cells", "| Pattern |\n| --- |\n" + "| [a](b (c |\n".repeat(4_000)],
+    [
+      "a listing right after dense text with an unclosed instruction",
+      "*field* ".repeat(1_000) + "List<? extends N>\n~~~yaml\n" + "- a\n".repeat(8_000) + "~~~\n",
+    ],
+    [
+      "a listing right after dense text with a comparison",
+      "*field* ".repeat(1_000) + "x < y, it's > z\n~~~yaml\n" + "- a\n".repeat(8_000) + "~~~\n",
+    ],
+    [
+      "a listing with a closer right after an unclosed instruction",
+      "*field* ".repeat(1_000) +
+        "List<? extends N>\n~~~yaml\n" +
+        "- a\n".repeat(8_000) +
+        '- "?>"\n~~~\n',
+    ],
+    [
+      "a listing right after a comparison with a quoted angle",
+      "*field* ".repeat(1_000) +
+        'x<y && op=">"\n~~~yaml\n' +
+        "- a\n".repeat(8_000) +
+        "- >\n  b\n~~~\n",
+    ],
+    [
+      "a listing right after a link",
+      "*field* ".repeat(1_000) + "[guide](intro)\n~~~yaml\n" + "- a\n".repeat(8_000) + "~~~\n",
+    ],
+    ["brackets before parentheses in notation", "f[i](i, i+1] ".repeat(2_000)],
+    ["scans charged in many list items", "- Field: List<? extends N> & more\n".repeat(4_000)],
+    ["scans charged in many cells", "| P |\n| - |\n" + "| [a](b (c & more |\n".repeat(4_000)],
+    ["links with parenthesized titles", "[a](b (a title)) ".repeat(4_000)],
+  ])("admits %s in linear time", (_label, source) => {
+    const started = performance.now();
+    const result = parseDocument(source);
+    expect(result.ok ? [] : result.diagnostics).toEqual([]);
+    expect(performance.now() - started).toBeLessThan(5_000);
+  });
+
+  test.each(["> [x](a b  \n> next", "- [x](a b  \n  next"])(
+    "keeps source positions after a failed scan in %j",
+    (source) => {
+      const result = parseDocument(source);
+      if (!result.ok) throw new Error("Expected a valid document");
+      const block = (result.document.children[0] as unknown as { children: any[] }).children[0];
+      const paragraph = block.type === "listItem" ? block.children[0] : block;
+      const hardBreak = paragraph.children.find((node: any) => node.type === "break");
+      expect(hardBreak.position.end).toMatchObject({ line: 2, column: 1 });
+    },
+  );
+
+  test("still charges containers after fenced code", () => {
+    // Few enough items to stay below the tree node limit, which has the same ID.
+    const source = "```\n- a\n```\n\n" + "- a\n  - b\n".repeat(3_500);
+    expect(parseDocument(source)).toMatchObject({
+      ok: false,
+      diagnostics: [
+        { id: "topik-content-limit", message: expect.stringContaining("parser step limit") },
+      ],
+    });
   });
 
   const sentence =

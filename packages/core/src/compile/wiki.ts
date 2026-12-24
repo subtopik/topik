@@ -55,8 +55,8 @@ export async function compileWiki(options: CompileWikiOptions): Promise<CompileR
 
 export async function inspectWiki(options: CompileWikiOptions): Promise<CompileResult> {
   const memo = createContentMemo();
-  // One session shares Git repository evidence across every read of this call.
-  const session = createPortableReadSession(options.fileSafety, options.gitExecutable);
+  // One session reads each file once across this call.
+  const session = createPortableReadSession(options.fileSafety);
   const discovered = await discoverWiki(options, undefined, memo, session);
   const linked = await compileResourceLinksInSession(
     session,
@@ -94,10 +94,7 @@ export async function discoverWiki(
   options: CompileWikiOptions,
   selectedConfig?: LoadedConfig,
   memo: ContentMemo = createContentMemo(),
-  session: PortableReadSession = createPortableReadSession(
-    options.fileSafety,
-    options.gitExecutable,
-  ),
+  session: PortableReadSession = createPortableReadSession(options.fileSafety),
 ): Promise<CompileResourceDiscovery> {
   const dir = configurationDirectory(options.dir, options.configFile);
 

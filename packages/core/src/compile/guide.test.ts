@@ -765,6 +765,19 @@ describe("compileGuides", () => {
     });
   });
 
+  test("reports a README that is too large to tell whether it is a guide", async () => {
+    await writeCollectionConfig("id: blog\ntitle: Blog\n");
+    await writeFile(
+      join(dir, "README.md"),
+      `---\nid: blog-home\nslug: home\n---\n${"text ".repeat(900_000)}`,
+    );
+
+    await expect(compileGuides({ dir })).rejects.toMatchObject({
+      id: "document-too-large",
+      location: "README.md",
+    });
+  });
+
   test("names a misspelled collection key and the invalid config field", async () => {
     await writeCollectionConfig("id: blog\ntitle: Blog\ntag: [a]\n");
     await expect(compileGuides({ dir })).rejects.toMatchObject({

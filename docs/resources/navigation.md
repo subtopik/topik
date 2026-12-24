@@ -71,6 +71,7 @@ change both the page's generated resource name and its route.
 ## Choose navigation containers
 
 - **Groups** organize sidebar pages and can contain nested groups.
+  A Wiki resource can nest navigation up to 32 levels.
 - **Tabs** switch between top-level navigation sections. They appear only at the root.
 - **Dropdowns** appear at the root or directly inside a tab. They contain sidebar
   groups, pages, and links.

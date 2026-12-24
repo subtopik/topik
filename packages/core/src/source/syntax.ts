@@ -182,7 +182,8 @@ export function inspectSourceSyntax(raw: string, json = false) {
   const document = parseDocument(raw, {
     schema: "core",
     strict: true,
-    uniqueKeys: true,
+    // Both parsers above reject duplicate keys, without comparing each key with all others.
+    uniqueKeys: false,
     keepSourceTokens: true,
   });
   if (document.errors.length || document.warnings.length || !isMap(document.contents))
@@ -617,7 +618,12 @@ export function patchSourceFields(
     }
     edits.push(...removeFlowEntries(base, syntax.flows.get(prefix)!, removals));
   }
-  for (const [prefix, entries] of additions) {
+  // Nested maps can end at the same offset as their parent: the deepest insertion goes first,
+  // so that its keys stay inside their own map.
+  const depth = (prefix: string) => prefix.split("/").length;
+  const insertions = [...additions].sort(([left], [right]) => depth(right) - depth(left));
+  const blockInsertions = new Set<number>();
+  for (const [prefix, entries] of insertions) {
     const map = syntax.maps.get(prefix)!;
     const offset = syntax.fields.get(`${prefix}+`)!.insertion;
     let text: string;
@@ -635,7 +641,10 @@ export function patchSourceFields(
       const token = map.srcToken;
       if (token?.type !== "block-map") throw new TypeError("Missing block-map syntax");
       const indent = " ".repeat(token.indent);
-      text = `${offset > 0 && base[offset - 1] !== 10 ? eol : ""}${yamlFields(entries, eol, indent)}`;
+      // An earlier insertion at this offset already ends with a line break.
+      const startsLine = offset === 0 || base[offset - 1] === 10 || blockInsertions.has(offset);
+      blockInsertions.add(offset);
+      text = `${startsLine ? "" : eol}${yamlFields(entries, eol, indent)}`;
     }
     // One anchor edit carries all inserted keys; the caller must admit every selector.
     edits.push({

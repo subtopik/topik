@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { watch as chokidarWatch } from "chokidar";
@@ -208,6 +208,31 @@ describe("watch exclusions", () => {
     await delay(350);
     expect(compile).toHaveBeenCalledTimes(1);
     expect(watcher?.state.generation).toBe(1);
+  });
+
+  test("does not watch through a symlink that leaves the project, but notices its replacement", async () => {
+    dir = join(temporary, "project");
+    const outside = join(temporary, "outside");
+    const other = join(temporary, "other");
+    for (const directory of [dir, join(outside, "nested"), other])
+      await mkdir(directory, { recursive: true });
+    await writeProject();
+    await writeFile(join(outside, "nested", "file.txt"), "initial");
+    const link = join(dir, "link");
+    await symlink(outside, link, "junction");
+    await startWatching();
+
+    await writeFile(join(outside, "nested", "file.txt"), "changed");
+    await writeFile(join(outside, "added.txt"), "added");
+    await delay(350);
+    expect(compile).toHaveBeenCalledTimes(1);
+    const watched = Object.keys(vi.mocked(chokidarWatch).mock.results[0].value.getWatched());
+    expect(watched.filter((path) => /link|outside/u.test(path))).toEqual([]);
+
+    const replacement = join(temporary, "replacement");
+    await symlink(other, replacement, "junction");
+    await rename(replacement, link);
+    await vi.waitFor(() => expect(compile).toHaveBeenCalledTimes(2), { timeout: 2_000 });
   });
 
   test("matches ignored descendant path segments with either separator", async () => {

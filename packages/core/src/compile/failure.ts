@@ -12,7 +12,7 @@ import { CompileError } from "./shared";
  * - `configuration`: the project manifest or a source configuration is missing or invalid.
  * - `content`: a document the project reads is missing, misnamed or invalid.
  * - `asset`: a local image or download a document references was refused.
- * - `environment`: the files may be fine, but this platform, Git installation or a file that
+ * - `environment`: the files may be fine, but this platform or a file that
  *   changed during the read prevented a safe read. Retrying elsewhere or later can succeed.
  * - `tool`: the compiler or its caller failed; the author cannot fix it by editing the project.
  * - `unknown`: not an error the compiler raises.
@@ -53,6 +53,7 @@ const KIND_BY_ID: Record<PublicCompileErrorId, CompileFailureKind> = {
   "file-outside-compilation-root": "content",
   "frontmatter-invalid": "content",
   "document-encoding-invalid": "content",
+  "document-too-large": "content",
   "guide-name-invalid": "content",
   "guide-duplicate": "content",
   // The catalogue of reference targets is supplied by the calling program, not the author.
@@ -76,8 +77,6 @@ const ENVIRONMENT_REASON: Record<PublicCompileErrorReason, boolean> = {
   "git-lfs-pointer": false,
   "git-filtered": false,
   "git-submodule": false,
-  "git-evidence-unavailable": true,
-  "git-repository-untrusted": true,
   "platform-unsupported": true,
   "changed-during-read": true,
 };

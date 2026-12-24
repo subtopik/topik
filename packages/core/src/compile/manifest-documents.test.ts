@@ -1,8 +1,8 @@
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
-import { afterEach, beforeEach, expect, test } from "vite-plus/test";
-import { listManifestDocuments } from "./manifest";
+import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { discoverManifestSources, listManifestDocuments } from "./manifest";
 
 let dir: string;
 beforeEach(async () => {
@@ -175,4 +175,23 @@ test("fails as compilation does on a missing manifest or an invalid configuratio
     id: "config-invalid",
     kind: "collection",
   });
+});
+
+test.each([
+  ["discoverManifestSources", discoverManifestSources],
+  ["listManifestDocuments", listManifestDocuments],
+])("%s honors the file safety option", async (_name, read) => {
+  await write({
+    ".topik.yaml": manifest([["collection", "collection.yaml"]]),
+    "collection.yaml": "id: blog\ntitle: Blog\n",
+  });
+  // Without anchored traversal, "anchored" refuses every project file read.
+  const platform = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+  try {
+    await expect(read({ dir, fileSafety: "anchored" })).rejects.toMatchObject({
+      reason: "platform-unsupported",
+    });
+  } finally {
+    platform.mockRestore();
+  }
 });

@@ -97,7 +97,7 @@ A configuration failure identifies the zero-based `sources[index]`, the declared
 
 A file that cannot be read fails with the ID `config-read-failed` and a fixed explanation, available as the error's `reason`:
 
-`executable`, `hard-linked`, `symbolic-link`, `special-file`, `too-large`, `git-lfs-pointer`, `git-filtered`, `git-submodule`, `git-evidence-unavailable`, `git-repository-untrusted`, `platform-unsupported` or `changed-during-read`.
+`executable`, `hard-linked`, `symbolic-link`, `special-file`, `too-large`, `git-lfs-pointer`, `git-filtered`, `git-submodule`, `platform-unsupported` or `changed-during-read`.
 
 The message never includes absolute paths.
 
@@ -116,51 +116,30 @@ try {
 }
 ```
 
-| `kind`          | Meaning                                                                                                                                      | Thrown as                                        |
-| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
-| `configuration` | The manifest or a source configuration is missing or invalid.                                                                                | `PublicCompileError`                             |
-| `content`       | A document the project reads is missing, misnamed or invalid.                                                                                | `CompileError`, `PublicCompileError`             |
-| `asset`         | A local image or download that a document references was refused.                                                                            | `AssetCompilationError`                          |
-| `environment`   | The platform, the Git installation or a file that changed during the read prevented a safe read. Another machine or a retry can succeed.     | Either class, with one of the four reasons below |
-| `tool`          | The compiler or the calling program failed (`manifest-source-failed`, `reference-targets-invalid`). The author cannot fix it in the project. | `PublicCompileError`                             |
-| `unknown`       | The value is not an error the compiler raises.                                                                                               | Anything else                                    |
+| `kind`          | Meaning                                                                                                                                      | Thrown as                                       |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| `configuration` | The manifest or a source configuration is missing or invalid.                                                                                | `PublicCompileError`                            |
+| `content`       | A document the project reads is missing, misnamed or invalid.                                                                                | `CompileError`, `PublicCompileError`            |
+| `asset`         | A local image or download that a document references was refused.                                                                            | `AssetCompilationError`                         |
+| `environment`   | The platform or a file that changed during the read prevented a safe read. Another machine or a retry can succeed.                           | Either class, with one of the two reasons below |
+| `tool`          | The compiler or the calling program failed (`manifest-source-failed`, `reference-targets-invalid`). The author cannot fix it in the project. | `PublicCompileError`                            |
+| `unknown`       | The value is not an error the compiler raises.                                                                                               | Anything else                                   |
 
-The result also carries the `id` and `location` of a `PublicCompileError`, and the `reason` of a refused file read when one is known. The reasons `platform-unsupported`, `git-evidence-unavailable`, `git-repository-untrusted` and `changed-during-read` make the kind `environment`; every other reason describes the author's own file and leaves the kind as it is.
+The result also carries the `id` and `location` of a `PublicCompileError`, and the `reason` of a refused file read when one is known. The reasons `platform-unsupported` and `changed-during-read` make the kind `environment`; every other reason describes the author's own file and leaves the kind as it is.
 
 An `AssetCompilationError` raised for a compiler invariant, such as an invalid name from a custom name generator, is also reported as `asset`.
 
 ### Inside a Git checkout
 
-A checkout is optional. When the project directory or any ancestor contains a `.git` entry, the compiler asks Git to prove that each manifest, configuration and local asset file is a plain worktree file. That places requirements on Git, on the repository and on the files.
+A checkout is optional, and Git does not have to be installed: the compiler never runs it. It reads `.gitattributes` files itself, to refuse a manifest, configuration or local asset file whose content Git stores in another form than the one on disk. Markdown sources are not checked.
 
-Git must be installed in one of these fixed locations. `PATH` is not searched. If Git is not found there, reads fail with `git-evidence-unavailable`.
-
-| Platform | Accepted locations                                                                                                            |
-| -------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| Linux    | `/usr/bin/git`, `/bin/git`, `/usr/local/bin/git`, `/run/current-system/sw/bin/git` or `/nix/var/nix/profiles/default/bin/git` |
-| macOS    | `/usr/bin/git`, `/opt/homebrew/bin/git`, `/usr/local/bin/git` or `/opt/local/bin/git`                                         |
-| Windows  | Git for Windows at `C:\Program Files\Git\cmd\git.exe` or `C:\Program Files\Git\bin\git.exe`                                   |
-
-The Git executable:
-
-- On Linux and macOS it must be owned by root or the current user and must not be group- or world-writable. Windows has no POSIX owner or mode bits, so only the administrator-owned location establishes trust there.
-- API callers can name another Git with the `gitExecutable` option of `compile()`, `lint()`, `watch()` and `readPortableAssetFile()`. The value is an absolute path, used instead of the fixed locations; a relative or malformed value throws a `TypeError`. The file must pass the same owner and mode checks, which run again before each Git command, or reads fail with `git-evidence-unavailable`. On Windows these checks cannot apply, so the caller must pick a location that only administrators can write to. The value is never read from project files or the environment, and it is consulted only inside a checkout.
-- Inherited variables that redirect Git, such as `GIT_DIR`, `GIT_WORK_TREE` or `GIT_INDEX_FILE`, are removed for these checks. `GIT_CONFIG_GLOBAL` and similar configuration variables apply.
-- Each Git command is limited to 30 seconds. The compiler queries the repository once per compilation and then runs one `git check-attr` per file read.
-
-The repository:
-
-- Git must accept the repository. A checkout owned by another user, common in containers and CI, fails with `git-repository-untrusted` until you compile as its owner or add it to Git's `safe.directory` setting.
-- An ancestor `.git` directory that Git does not recognize as a repository is ignored, as Git ignores it.
-- The repository's `core.fsmonitor` setting is turned off for these checks, so its configuration cannot run a command while the compiler reads the index.
-
-The files:
-
-- A file must have no effective `filter` (including Git LFS) or `working-tree-encoding` attribute, as reported by `git check-attr`. Unrelated `.gitattributes` rules, such as `design/**/*.psd filter=lfs`, do not affect other files.
-- A file must not be inside a submodule or nested worktree.
+- Such a file must have no effective `filter` (including Git LFS) or `working-tree-encoding` attribute, or its read fails with `git-filtered`. Unrelated rules, such as `design/**/*.psd filter=lfs`, do not affect other files.
+- Rules come from the `.gitattributes` files in the project. When the project is inside a Git checkout, the files in the directories above it apply too, up to the top of that checkout. Like Git, the search does not cross into another filesystem. Patterns match as they do in Git.
+- A `.gitattributes` file above the project that is a symbolic link, cannot be read or is larger than 128 KiB is skipped. In the project, such a file fails the reads it applies to.
+- It must not be inside a submodule or nested worktree below the project directory, or its read fails with `git-submodule`. The project directory itself can be one.
 - The [file rules](#file-rules) apply as well: a regular, non-executable file with a single hard link, reached without symbolic links below the project directory. On Windows, where there are no executable bits, the executable rule does not apply. Symbolic links above the project directory, such as `/home` linking to `/var/home`, are allowed.
 
-Outside a checkout, the compiler evaluates the project's `.gitattributes` files itself. A rule whose pattern it cannot evaluate exactly (bracket expressions, escapes or macros) fails only for files it could match.
+The compiler does not see attributes set only in `.git/info/attributes`, in a file named by `core.attributesFile`, or in a `.gitattributes` that is not checked out. It matches patterns case-sensitively, whatever `core.ignoreCase` says, and does not recognize a submodule whose directory has no `.git` entry. On macOS it matches the names of directories above the project in their composed Unicode form, whatever `core.precomposeUnicode` says. A Git LFS pointer is refused by its content in every case.
 
 ## Library usage
 
@@ -203,7 +182,7 @@ const wiki = await compileWiki({
 
 - `persons` gives `compileGuides` and `compileCourse` the Person resources their authors refer to, since they do not read the manifest that declares them. The Persons are part of the result. Without them, a source that names an author fails with `author-not-found`.
 - `configFile` is optional. Without it, they discover the conventional configuration file of the single source, such as `wiki.yaml`, `wiki.yml` or `wiki.json`, and read it with the same rules as a selected configuration.
-- `fileSafety` and `gitExecutable` work as they do for `compile`.
+- `fileSafety` works as it does for `compile`.
 - `assets.generateName` receives the resolved absolute asset path and owns the naming policy. It is required only when the compiler discovers local assets.
 - `createProjectAssetNameGenerator` uses the explicit project root and namespace to produce the same IDs as a manifest build with those values, including for nested configurations. You can supply your own callback in its place.
 - With any callback, the compiler validates files, checks name collisions, emits payloads, and rewrites references.

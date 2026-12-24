@@ -75,7 +75,8 @@ export function parsePreviewConnectFragment(hash: string): PreviewConnectParamet
 
 /** The origin an editor uses for every request to the dev server on `port`. */
 export function previewServerOrigin(port: number): string {
-  return `http://127.0.0.1:${port}`;
+  // Normalized as URL parsers report it: without the default port 80.
+  return new URL(`http://127.0.0.1:${port}`).origin;
 }
 
 export type PreviewPairingFailure = "code-invalid" | "locked" | "unreachable" | "unexpected";

@@ -208,3 +208,29 @@ test("a line ending before a footnote reference stays literal", () => {
     expect(formatTopikContent(expected)).toMatchObject({ ok: true, formatted: expected });
   }
 });
+
+test("a shortcut reference that starts a paragraph keeps its colon text", () => {
+  // `[note]: foo` there would read as a link definition.
+  const definition = "\n\n[note]: /u\n";
+  for (const [source, expected] of [
+    ["[note]\\: foo", "[note]\\: foo"],
+    ["- [note]\\: foo", "- [note]\\: foo"],
+    ["> [note]\\: foo", "> [note]\\: foo"],
+    ["[note]&#58; foo", "[note]\\: foo"],
+    ["[note]\\: https://e.test", "[note]\\: https://e.test"],
+    ['[note]\\: foo "bar"', '[note]\\: foo "bar"'],
+    ["# [note]\\: x&#xa;w", "[note]\\: x\nw\n="],
+    // Elsewhere in a paragraph the colon needs no escape.
+    ["See [note]: foo", "See [note]: foo"],
+    ["a\n[note]: foo", "a\n[note]: foo"],
+    ["[note][]: foo", "[note][]: foo"],
+  ]) {
+    roundtrip(source + definition);
+    expect(formatTopikContent(source + definition)).toMatchObject({
+      formatted: expected + definition,
+    });
+    expect(rewriteTopikAssetOccurrences(source + definition, () => undefined)).toMatchObject({
+      ok: true,
+    });
+  }
+});

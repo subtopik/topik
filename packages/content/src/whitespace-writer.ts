@@ -18,16 +18,23 @@ function position(
 }
 
 /**
- * Whether a footnote reference directly before this text starts a line, where `[^1]: text` reads
- * as a definition: the first child of a paragraph or heading, or the first node after a hard
- * break or a line ending, in any inline container.
+ * Whether a reference directly before this text starts a line, where a colon would make it read
+ * as a definition. `[^1]: text` does so as the first child of a paragraph or heading, or the
+ * first node after a hard break or a line ending, in any inline container. A link definition
+ * cannot interrupt a paragraph, so a shortcut `[note]: text` does so only as the first child.
  */
-function followsLineStartFootnote(node: unknown, parent: { type: string } | undefined): boolean {
+function followsLineStartReference(node: unknown, parent: { type: string } | undefined): boolean {
   const { index, children } = position(node, parent);
-  if (index < 1 || (children[index - 1] as { type?: string }).type !== "footnoteReference")
-    return false;
+  if (index < 1) return false;
+  const previous = children[index - 1] as { type?: string; referenceType?: string };
+  const shortcut =
+    previous.type === "linkReference" &&
+    previous.referenceType !== "full" &&
+    previous.referenceType !== "collapsed";
+  if (previous.type !== "footnoteReference" && !shortcut) return false;
   // A heading with a line ending is written in setext form, where its first line starts with it.
   if (index === 1) return parent?.type === "paragraph" || parent?.type === "heading";
+  if (shortcut) return false;
   const before = children[index - 2] as { type?: string; value?: unknown };
   return (
     before.type === "break" ||
@@ -46,7 +53,7 @@ export function boundaryWhitespaceWriterExtension() {
       ): string {
         const written = writeText(node, parent, state, info);
         // `\:` keeps the colon text; nothing else changes the line.
-        return written.startsWith(":") && followsLineStartFootnote(node, parent)
+        return written.startsWith(":") && followsLineStartReference(node, parent)
           ? `\\${written}`
           : written;
       },

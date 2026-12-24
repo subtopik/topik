@@ -8,6 +8,19 @@ import {
 } from "./index.js";
 
 describe("source boundaries", () => {
+  test("a byte order mark does not change what the parser limits admit", () => {
+    const source = "Use `code` and `more` here with `x`.\n".repeat(400);
+    expect(validateTopikContent(source)).toMatchObject({ ok: true });
+    expect(validateTopikContent(`\uFEFF${source}`)).toMatchObject({ ok: true });
+  });
+
+  test("reports the data limit without an extension failure", () => {
+    expect(validateTopikContent("[^a]: x\n\n" + "[^a] ".repeat(20_000))).toMatchObject({
+      ok: false,
+      diagnostics: [{ id: "topik-content-limit", level: "error" }],
+    });
+  });
+
   test.each([
     "javascript:alert(1)",
     "http://example.com/file.png",

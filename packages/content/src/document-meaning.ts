@@ -76,8 +76,9 @@ function meaning(node: TreeNode, origins?: WeakMap<object, TreeNode>): Record<st
     fields.title ??= null;
   if (node.type === "image" || node.type === "imageReference") fields.alt ??= "";
   if (node.type === "code" || node.type === "topikCodeTemplate") {
-    fields.lang ??= null;
-    fields.meta ??= null;
+    // A fence header cannot tell an empty language or metadata from an absent one.
+    fields.lang ||= null;
+    fields.meta ||= null;
   }
   if (node.type === "topikCodeTemplate") fields.template = templateMeaning(node.template!);
   if (node.type === "topikCodePresentation")

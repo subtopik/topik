@@ -129,6 +129,8 @@ function normalizeAllowedOrigin(value: string): string {
   if (
     (url.protocol !== "http:" && url.protocol !== "https:") ||
     url.origin === "null" ||
+    // Origins match exactly, so a wildcard host would never match a request.
+    url.hostname.includes("*") ||
     url.username !== "" ||
     url.password !== "" ||
     url.pathname !== "/" ||
@@ -489,7 +491,7 @@ export async function startDevServer(options: {
   console.log("Watching content for changes...");
   let initialCompile = true;
   let platformFailure: PublicCliError | undefined;
-  const watcher = await watch({
+  const watcher: Watcher = await watch({
     dir,
     validation: { links: options.links ?? "error" },
     fileSafety,
@@ -500,6 +502,8 @@ export async function startDevServer(options: {
         platformFailure = platformError;
         return;
       }
+      // Reported from the state, which tells the user to restart.
+      if (!initialCompile && watchFailureMessage(watcher.state) !== undefined) return;
       reportWatchError(error);
     },
   });
@@ -517,8 +521,21 @@ export async function startDevServer(options: {
     console.log(`Compiled ${state.resources.length} resources`);
     printPreviewWarnings(state);
   };
+  let watchFailureReported = false;
+  const reportWatchFailure = (state: PreviewState) => {
+    const message = watchFailureMessage(state);
+    if (message === undefined || watchFailureReported) return;
+    watchFailureReported = true;
+    console.error(message);
+  };
+  const reportState = (state: PreviewState) => {
+    reportGeneration(state);
+    reportWatchFailure(state);
+  };
+  // A failure during the initial compile was already reported through onError.
+  watchFailureReported = watchFailureMessage(watcher.state) !== undefined;
   reportGeneration(watcher.state);
-  watcher.on("preview-state", reportGeneration);
+  watcher.on("preview-state", reportState);
 
   let activePort = options.port;
   // Each code is used once; the next one is printed so another editor or tab can pair.
@@ -591,6 +608,11 @@ export async function startDevServer(options: {
       return closePromise;
     },
   };
+}
+
+/** Core's fixed message for lost watch coverage, after which edits no longer recompile. */
+function watchFailureMessage(state: PreviewState): string | undefined {
+  return state.diagnostics.find((diagnostic) => diagnostic.id === "watch-failed")?.message;
 }
 
 /**

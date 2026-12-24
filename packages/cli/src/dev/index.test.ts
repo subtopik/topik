@@ -1,6 +1,8 @@
+import fs from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { request } from "node:http";
+import { syncBuiltinESMExports } from "node:module";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -297,7 +299,14 @@ describe("dev command", () => {
     await expect(
       startDevServer({ dir, port: 0, allowOrigin: "https://write.example.com/path" }),
     ).rejects.toThrow("Browser origin configuration is invalid");
-    for (const allowOrigin of ["", `${WRITE_ORIGIN},`, `${WRITE_ORIGIN},,http://localhost:5173`]) {
+    for (const allowOrigin of [
+      "https://*.corp.example",
+      `${WRITE_ORIGIN},http://*:5173`,
+      "https://%2A.corp.example",
+      "",
+      `${WRITE_ORIGIN},`,
+      `${WRITE_ORIGIN},,http://localhost:5173`,
+    ]) {
       await expect(startDevServer({ dir, port: 0, allowOrigin })).rejects.toThrow(
         "Browser origin configuration is invalid",
       );
@@ -885,6 +894,34 @@ describe("dev command", () => {
     });
     expect(JSON.stringify(state)).not.toContain(dir);
   });
+
+  // Only Linux needs a new filesystem watch for each directory, so only there does a
+  // failing `fs.watch` reach the running watcher. The reporting itself is platform-neutral.
+  test.runIf(process.platform === "linux")(
+    "tells the user to restart when watching the source files fails",
+    async () => {
+      const errors: string[] = [];
+      await start();
+      vi.spyOn(console, "error").mockImplementation((...values) => {
+        errors.push(values.map(String).join(" "));
+      });
+      vi.spyOn(fs, "watch").mockImplementation(() => {
+        throw Object.assign(new Error(`ENOSPC: no space left, watch '${dir}'`), { code: "ENOSPC" });
+      });
+      syncBuiltinESMExports();
+      try {
+        // Watching a new directory needs another filesystem watch, which now fails.
+        await mkdir(join(dir, "chapter"));
+        await vi.waitFor(() => expect(errors).not.toEqual([]), { timeout: 10_000 });
+      } finally {
+        vi.mocked(fs.watch).mockRestore();
+        syncBuiltinESMExports();
+      }
+
+      expect(runningServer!.watcher.state.diagnostics).toMatchObject([{ id: "watch-failed" }]);
+      expect(errors).toEqual(["Source watching failed. Restart the preview to resume updates."]);
+    },
+  );
 
   test("applies the --links policy to preview compilations and prints their warnings", async () => {
     await writeFile(join(dir, "intro.md"), "# Intro\n\n[Missing](#missing)\n");

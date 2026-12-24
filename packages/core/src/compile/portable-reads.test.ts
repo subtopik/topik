@@ -16,12 +16,15 @@ vi.mock("node:child_process", async (importOriginal) => {
     processes.started.push(name);
     throw new Error(`Unexpected child process: ${name}`);
   };
-  return Object.fromEntries(
-    Object.entries(actual).map(([name, value]) => [
-      name,
-      typeof value === "function" && name !== "ChildProcess" ? refuse(name) : value,
-    ]),
+  const guarded = Object.fromEntries(
+    Object.entries(actual)
+      .filter(([name]) => name !== "default")
+      .map(([name, value]) => [
+        name,
+        typeof value === "function" && name !== "ChildProcess" ? refuse(name) : value,
+      ]),
   );
+  return { ...guarded, default: guarded };
 });
 
 const linuxTest = test.skipIf(process.platform !== "linux");
@@ -107,17 +110,29 @@ describe("projects in a Git checkout", () => {
     }
   });
 
-  test("collect the attributes above a root once per session", async () => {
+  test("notice attributes above the root that change within a session", async () => {
     const repository = await temporaryDirectory("topik-git-session-");
     await initRepository(repository);
     const root = join(repository, "docs");
-    await collectionProject(root, 1);
+    await collectionProject(root, 3);
+    const attributes = join(repository, ".gitattributes");
     const session = createPortableReadSession();
-    const read = (path: string) => readPortableAssetFileInSession(session, { root, path });
-    expect(await read("manual.pdf")).toMatchObject({ ok: true });
-    await writeFile(join(repository, ".gitattributes"), "* filter=lfs\n");
-    expect(await read("page-0.md")).toMatchObject({ ok: true });
-    expect(session.ancestors.size).toBe(1);
+    const read = async (path: string) =>
+      (await readPortableAssetFileInSession(session, { root, path })).ok;
+    expect(await read("page-0.md")).toBe(true);
+    await writeFile(attributes, "*.md filter=lfs\n");
+    expect(await read("page-1.md")).toBe(false);
+    await rm(attributes);
+    expect(await read("page-2.md")).toBe(true);
+  });
+
+  test("look for optional files whose names attributes filter", async () => {
+    const dir = await temporaryDirectory("topik-git-optional-");
+    await initRepository(dir);
+    await writeFile(join(dir, ".gitattributes"), "*.yaml filter=lfs\n");
+    await writeFile(join(dir, "wiki.json"), '{"id":"docs","title":"Docs","navigation":["intro"]}');
+    await writeFile(join(dir, "intro.md"), "# Intro\n");
+    await expect(compileWiki({ dir })).resolves.toMatchObject({ diagnostics: [] });
   });
 
   test("follow a symlinked ancestor that is retargeted", async () => {

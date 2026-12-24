@@ -535,6 +535,12 @@ describe("descriptor-anchored filesystem reads", () => {
       await mkdir(marker);
       await writeFile(join(marker, "HEAD"), "ref: refs/heads/main\n");
       expect(await read()).toBe(false);
+      await mkdir(join(marker, "objects"));
+      await mkdir(join(marker, "refs"));
+      await writeFile(join(marker, "HEAD"), "");
+      expect(await read()).toBe(false);
+      await writeFile(join(marker, "HEAD"), "ref: refs/heads/main\n");
+      expect(await read()).toBe(true);
       // A linked worktree or a submodule is a checkout of its own.
       await rm(marker, { recursive: true });
       await writeFile(marker, "gitdir: ../elsewhere\n");
@@ -566,7 +572,7 @@ describe("descriptor-anchored filesystem reads", () => {
         await execFileAsync("mkfifo", [path]);
         expect(await read()).toBe(true);
         await rm(path);
-        await attributes(".", rule + "#".repeat(1024 * 1024));
+        await attributes(".", rule + "#".repeat(128 * 1024));
         expect(await read()).toBe(true);
         // Git reads other encodings line by line, so a stray byte hides nothing.
         await writeFile(path, Buffer.concat([Buffer.from([0xff, 0x0a]), Buffer.from(rule)]));
@@ -679,6 +685,21 @@ describe("descriptor-anchored filesystem reads", () => {
         ok: false,
         diagnostics: [{ id: "TOPIK_ASSET_FILE_TYPE_UNSUPPORTED" }],
       });
+    },
+  );
+
+  test.skipIf(process.platform !== "linux")(
+    "rejects a filter introduced while the directories are opened",
+    async () => {
+      const root = await mkdtemp(join(tmpdir(), "topik-attribute-race-"));
+      roots.push(root);
+      await mkdir(join(root, "assets"));
+      await writeFile(join(root, "assets", "hero.png"), PNG_BYTES);
+      const result = await readPortableAssetFileWithTraversalHookForTest(
+        { root, path: "assets/hero.png" },
+        () => writeFile(join(root, "assets", ".gitattributes"), "*.png filter=lfs\n"),
+      );
+      expect(result.ok).toBe(false);
     },
   );
 

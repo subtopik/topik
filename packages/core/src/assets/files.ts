@@ -1,4 +1,3 @@
-import { execFile } from "node:child_process";
 import { constants, type BigIntStats } from "node:fs";
 import { lstat, open, realpath, stat } from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
@@ -49,8 +48,6 @@ export type PortableReadFailureReason =
   | "git-lfs-pointer"
   | "git-filtered"
   | "git-submodule"
-  | "git-evidence-unavailable"
-  | "git-repository-untrusted"
   | "platform-unsupported"
   | "changed-during-read";
 
@@ -174,11 +171,6 @@ export interface ReadPortableAssetFileOptions {
    * {@link DEFAULT_FILE_SAFETY}; ignored on Linux.
    */
   fileSafety?: FileSafety;
-  /**
-   * Absolute path of the Git executable used for repository evidence inside a checkout, in
-   * place of the fixed trusted locations. See {@link validateGitExecutableOption}.
-   */
-  gitExecutable?: string;
 }
 
 /** @internal True when no project file can be read on this platform under `fileSafety`. */
@@ -191,13 +183,10 @@ export function usesPortableFileReads(fileSafety: FileSafety = DEFAULT_FILE_SAFE
   return process.platform !== "linux" && fileSafety === "portable";
 }
 
-/**
- * @internal Repository evidence shared by the reads of one compilation. Evidence is computed
- * once per root and revalidated around every read with cheap `lstat` stamps; Git is only
- * consulted again when those stamps change.
- */
+/** @internal State shared by the reads of one compilation. */
 export interface PortableReadSession {
-  readonly repositories: Map<string, RepositoryEvidence>;
+  /** `.gitattributes` rules above each root, by canonical root and root identity. */
+  readonly ancestors: Map<string, Promise<readonly AncestorAttributes[]>>;
   /**
    * Completed and in-flight file reads of this session, so one compilation reads each file
    * once (a download link is proved by the link check and then compiled as an Asset) and
@@ -205,21 +194,13 @@ export interface PortableReadSession {
    */
   readonly reads: Map<string, Promise<TopikAssetResult<PortableAssetFileDescriptor>>>;
   readonly fileSafety: FileSafety;
-  /** Caller-configured Git executable; undefined searches the trusted locations. */
-  readonly gitExecutable?: string;
 }
 
-/** @internal Throws a `TypeError` for a malformed `gitExecutable`. */
+/** @internal */
 export function createPortableReadSession(
   fileSafety: FileSafety = DEFAULT_FILE_SAFETY,
-  gitExecutable?: string,
 ): PortableReadSession {
-  return {
-    repositories: new Map(),
-    reads: new Map(),
-    fileSafety,
-    gitExecutable: validateGitExecutableOption(gitExecutable),
-  };
+  return { ancestors: new Map(), reads: new Map(), fileSafety };
 }
 
 export type PortableNavigationPathKind = "directory" | "missing" | "other";
@@ -320,13 +301,10 @@ async function isPortablePathMissing(options: ReadPortableAssetFileOptions): Pro
 export async function readPortableAssetFile(
   options: ReadPortableAssetFileOptions,
 ): Promise<TopikAssetResult<PortableAssetFileDescriptor>> {
-  return readPortableAssetFileAnchored(
-    options,
-    createPortableReadSession(options.fileSafety, options.gitExecutable),
-  );
+  return readPortableAssetFileAnchored(options, createPortableReadSession(options.fileSafety));
 }
 
-/** @internal Read with repository evidence shared across one compilation. */
+/** @internal Read each file once across one compilation. */
 export async function readPortableAssetFileInSession(
   session: PortableReadSession,
   options: ReadPortableAssetFileOptions,
@@ -334,13 +312,7 @@ export async function readPortableAssetFileInSession(
   // Key on the canonical root, so a retargeted symlinked ancestor is a new read, and on every
   // option that changes the result.
   const root = await realpath(options.root).catch(() => resolve(options.root));
-  const key = [
-    root,
-    options.path,
-    options.maxBytes ?? "",
-    options.gitExecutable ?? "",
-    options.fileSafety ?? "",
-  ].join("\0");
+  const key = [root, options.path, options.maxBytes ?? "", options.fileSafety ?? ""].join("\0");
   let read = session.reads.get(key);
   if (read === undefined) {
     read = readPortableAssetFileAnchored(options, session);
@@ -428,31 +400,11 @@ async function readPortableAssetFileAnchored(
     ok: false,
     diagnostics: [unsupportedPath(options.path, failure.message, failure.reason)],
   });
-  const git = gitExecutableFor(options, session);
   const directoryHandles: FileHandle[] = [];
   const gitBoundaryFingerprints: string[] = [];
   let fileHandle: FileHandle | undefined;
   try {
-    const repository = await sessionRepositoryEvidence(session, options.root, git);
-    if (!repository.ok) return fail(repository.failure);
-    const worktreePath =
-      repository.kind === "worktree"
-        ? [
-            ...(repository.rootFromWorktree === "" ? [] : [repository.rootFromWorktree]),
-            options.path,
-          ].join("/")
-        : undefined;
-    if (
-      repository.kind === "worktree" &&
-      worktreePath !== undefined &&
-      repository.gitlinks.some((gitlink) => isPathAtOrBelow(worktreePath, gitlink))
-    ) {
-      return fail({
-        message: "Asset path traverses a Gitlink index entry",
-        reason: "git-submodule",
-      });
-    }
-
+    const evidence = await sourceRootEvidence(session, options.root);
     const expectedRoot = await lstat(options.root, { bigint: true });
     if (!expectedRoot.isDirectory() || expectedRoot.isSymbolicLink()) {
       return fail({
@@ -477,10 +429,10 @@ async function readPortableAssetFileAnchored(
         reason: "changed-during-read",
       });
     }
-    // The opened directory must be the one the repository evidence describes.
-    if (`${openedRoot.dev}:${openedRoot.ino}` !== repository.rootIdentity) {
+    // The opened directory must be the one the ancestor attributes were collected for.
+    if (`${openedRoot.dev}:${openedRoot.ino}` !== evidence.rootIdentity) {
       return fail({
-        message: "Resource root changed after its Git repository evidence was derived",
+        message: "Resource root changed after its Git attributes were collected",
         reason: "changed-during-read",
       });
     }
@@ -489,18 +441,16 @@ async function readPortableAssetFileAnchored(
     gitBoundaryFingerprints.push(rootGitBoundary.fingerprint);
 
     const components = options.path.split("/");
-    // Inside a Git worktree, `git check-attr` evaluates the exact path after the read.
-    // Outside one, the filesystem parser is the only attribute evidence.
-    const attributes: EffectiveGitAttributes | undefined =
-      repository.kind === "none" ? { macros: new Set() } : undefined;
-    if (attributes !== undefined) {
-      const rootAttributeFailure = await applyGitAttributes(
-        () => openAnchoredAttributes(rootHandle),
-        components.join("/"),
-        attributes,
-      );
-      if (rootAttributeFailure !== undefined) return fail(rootAttributeFailure);
-    }
+    const attributes: EffectiveGitAttributes = { macros: new Set() };
+    const ancestorFailure = applyAncestorAttributes(evidence.ancestors, options.path, attributes);
+    if (ancestorFailure !== undefined) return fail(ancestorFailure);
+    const rootAttributeFailure = await applyGitAttributes(
+      () => openAnchoredAttributes(rootHandle),
+      options.path,
+      attributes,
+      evidence.ancestors.length === 0,
+    );
+    if (rootAttributeFailure !== undefined) return fail(rootAttributeFailure);
     for (let index = 0; index < components.length - 1; index++) {
       const parent = directoryHandles.at(-1);
       if (parent === undefined) throw new Error("Missing anchored parent directory handle");
@@ -522,18 +472,17 @@ async function readPortableAssetFileAnchored(
         });
       }
       gitBoundaryFingerprints.push(gitBoundary.fingerprint);
-      if (attributes !== undefined) {
-        const attributeFailure = await applyGitAttributes(
-          () => openAnchoredAttributes(child),
-          components.slice(index + 1).join("/"),
-          attributes,
-        );
-        if (attributeFailure !== undefined) return fail(attributeFailure);
-      }
+      const attributeFailure = await applyGitAttributes(
+        () => openAnchoredAttributes(child),
+        components.slice(index + 1).join("/"),
+        attributes,
+        false,
+      );
+      if (attributeFailure !== undefined) return fail(attributeFailure);
       await afterDirectoryOpened?.(components.slice(0, index + 1));
     }
 
-    const filtered = attributes && filteredAttributesFailure(attributes);
+    const filtered = filteredAttributesFailure(attributes);
     if (filtered) return fail(filtered);
 
     const parent = directoryHandles.at(-1);
@@ -569,23 +518,6 @@ async function readPortableAssetFileAnchored(
         });
       }
     }
-    if (repository.kind === "worktree" && worktreePath !== undefined) {
-      // Attributes are proven after the bytes were read from an identity-stable file, so
-      // the result describes those bytes; a filter added later is a later change.
-      const attributeFailure = await effectiveGitAttributeFailure(
-        repository.worktree,
-        worktreePath,
-        git,
-      );
-      if (attributeFailure !== undefined) return fail(attributeFailure);
-    }
-    const repositoryFailure = await verifyRepositoryEvidence(
-      session,
-      options.root,
-      repository,
-      git,
-    );
-    if (repositoryFailure !== undefined) return fail(repositoryFailure);
     return validatePortableAssetFile({
       path: options.path,
       type: "regular",
@@ -623,7 +555,7 @@ const PORTABLE_READ_FLAGS =
  * following links, the opened handle must be the inspected file, the resolved path must equal
  * the lexical one, and the whole path is inspected again after the read. These are pathname
  * checks; they do not contain a read against another process concurrently swapping
- * components between the checks. Git evidence and attribute handling are the anchored ones.
+ * components between the checks. Git attribute handling is the anchored one.
  */
 async function readPortableAssetFileByPath(
   options: ReadPortableAssetFileOptions,
@@ -637,29 +569,9 @@ async function readPortableAssetFileByPath(
     diagnostics: [unsupportedPath(options.path, failure.message, failure.reason)],
   });
   const changed = (message: string) => fail({ message, reason: "changed-during-read" });
-  const git = gitExecutableFor(options, session);
   let fileHandle: FileHandle | undefined;
   try {
-    const repository = await sessionRepositoryEvidence(session, options.root, git);
-    if (!repository.ok) return fail(repository.failure);
-    const worktreePath =
-      repository.kind === "worktree"
-        ? [
-            ...(repository.rootFromWorktree === "" ? [] : [repository.rootFromWorktree]),
-            options.path,
-          ].join("/")
-        : undefined;
-    if (
-      worktreePath !== undefined &&
-      repository.kind === "worktree" &&
-      repository.gitlinks.some((gitlink) => isPathAtOrBelow(worktreePath, gitlink))
-    ) {
-      return fail({
-        message: "Asset path traverses a Gitlink index entry",
-        reason: "git-submodule",
-      });
-    }
-
+    const evidence = await sourceRootEvidence(session, options.root);
     const root = resolve(options.root);
     const rootStat = await lstat(root, { bigint: true });
     if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) {
@@ -668,8 +580,8 @@ async function readPortableAssetFileByPath(
         reason: rootStat.isSymbolicLink() ? "symbolic-link" : "special-file",
       });
     }
-    if (`${rootStat.dev}:${rootStat.ino}` !== repository.rootIdentity) {
-      return changed("Resource root changed after its Git repository evidence was derived");
+    if (`${rootStat.dev}:${rootStat.ino}` !== evidence.rootIdentity) {
+      return changed("Resource root changed after its Git attributes were collected");
     }
 
     const components = options.path.split("/");
@@ -678,16 +590,16 @@ async function readPortableAssetFileByPath(
     const rootGitBoundary = await portableGitBoundaryFingerprint(root);
     if (!rootGitBoundary.ok) return fail(rootGitBoundary.failure);
     gitBoundaryFingerprints.push(rootGitBoundary.fingerprint);
-    const attributes: EffectiveGitAttributes | undefined =
-      repository.kind === "none" ? { macros: new Set() } : undefined;
-    if (attributes !== undefined) {
-      const failure = await applyGitAttributes(
-        () => openPortableEntry(join(root, ".gitattributes")),
-        components.join("/"),
-        attributes,
-      );
-      if (failure !== undefined) return fail(failure);
-    }
+    const attributes: EffectiveGitAttributes = { macros: new Set() };
+    const ancestorFailure = applyAncestorAttributes(evidence.ancestors, options.path, attributes);
+    if (ancestorFailure !== undefined) return fail(ancestorFailure);
+    const rootAttributeFailure = await applyGitAttributes(
+      () => openPortableEntry(join(root, ".gitattributes")),
+      options.path,
+      attributes,
+      evidence.ancestors.length === 0,
+    );
+    if (rootAttributeFailure !== undefined) return fail(rootAttributeFailure);
     let current = root;
     for (let index = 0; index < components.length - 1; index++) {
       current = join(current, components[index]);
@@ -711,17 +623,17 @@ async function readPortableAssetFileByPath(
         });
       }
       gitBoundaryFingerprints.push(gitBoundary.fingerprint);
-      if (attributes !== undefined) {
-        const failure = await applyGitAttributes(
-          () => openPortableEntry(join(current, ".gitattributes")),
-          components.slice(index + 1).join("/"),
-          attributes,
-        );
-        if (failure !== undefined) return fail(failure);
-      }
+      const directory = current;
+      const attributeFailure = await applyGitAttributes(
+        () => openPortableEntry(join(directory, ".gitattributes")),
+        components.slice(index + 1).join("/"),
+        attributes,
+        false,
+      );
+      if (attributeFailure !== undefined) return fail(attributeFailure);
       await afterDirectoryInspected?.(components.slice(0, index + 1));
     }
-    const filtered = attributes && filteredAttributesFailure(attributes);
+    const filtered = filteredAttributesFailure(attributes);
     if (filtered) return fail(filtered);
 
     const filePath = join(current, components.at(-1) ?? "");
@@ -789,21 +701,6 @@ async function readPortableAssetFileByPath(
         return changed("Git worktree boundary evidence changed while the file was read");
       }
     }
-    if (repository.kind === "worktree" && worktreePath !== undefined) {
-      const attributeFailure = await effectiveGitAttributeFailure(
-        repository.worktree,
-        worktreePath,
-        git,
-      );
-      if (attributeFailure !== undefined) return fail(attributeFailure);
-    }
-    const repositoryFailure = await verifyRepositoryEvidence(
-      session,
-      options.root,
-      repository,
-      git,
-    );
-    if (repositoryFailure !== undefined) return fail(repositoryFailure);
     return validatePortableAssetFile({
       path: options.path,
       type: "regular",
@@ -888,99 +785,96 @@ function missingFile(path: string): TopikAssetDiagnostic {
   });
 }
 
-type RepositoryEvidence =
-  | {
-      ok: true;
-      kind: "none";
-      canonicalRoot: string;
-      /** `dev:ino` of the canonical root when the evidence was derived. */
-      rootIdentity: string;
-      stamp: string;
-    }
-  | {
-      ok: true;
-      kind: "worktree";
-      canonicalRoot: string;
-      rootIdentity: string;
-      worktree: string;
-      /** Portable `/` spelling of the canonical root relative to the worktree. */
-      rootFromWorktree: string;
-      indexPath: string;
-      gitlinks: readonly string[];
-      stamp: string;
-    }
-  | { ok: false; failure: PortableReadFailure };
-
-type ProvenRepositoryEvidence = Extract<RepositoryEvidence, { ok: true }>;
-
-async function sessionRepositoryEvidence(
-  session: PortableReadSession,
-  root: string,
-  git: string | undefined,
-): Promise<RepositoryEvidence> {
-  const key = resolve(root);
-  const cacheKey = repositoryCacheKey(key, git);
-  const cached = session.repositories.get(cacheKey);
-  if (cached !== undefined && (!cached.ok || (await isCurrentRepositoryEvidence(key, cached)))) {
-    return cached;
-  }
-  const evidence = await computeRepositoryEvidence(key, git);
-  session.repositories.set(cacheKey, evidence);
-  return evidence;
+interface AncestorAttributes {
+  /** Path of the root below this directory, with `/` separators. */
+  prefix: string;
+  lines: readonly string[];
 }
 
-/** Evidence, including a failure, holds only for the Git executable that produced it. */
-function repositoryCacheKey(root: string, git: string | undefined): string {
-  return `${git ?? ""}\0${root}`;
-}
-
-/** Fail when the repository evidence a read relied on no longer holds after the read. */
-async function verifyRepositoryEvidence(
-  session: PortableReadSession,
-  root: string,
-  before: ProvenRepositoryEvidence,
-  git: string | undefined,
-): Promise<PortableReadFailure | undefined> {
-  if (await isCurrentRepositoryEvidence(resolve(root), before)) return undefined;
-  // A stamp also changes for harmless updates such as an index stat refresh, so compare the
-  // evidence itself before failing.
-  const key = resolve(root);
-  const after = await computeRepositoryEvidence(key, git);
-  session.repositories.set(repositoryCacheKey(key, git), after);
-  if (!after.ok) return after.failure;
-  const same =
-    after.kind === before.kind &&
-    after.canonicalRoot === before.canonicalRoot &&
-    after.rootIdentity === before.rootIdentity &&
-    (after.kind === "none" ||
-      (before.kind === "worktree" &&
-        after.worktree === before.worktree &&
-        after.rootFromWorktree === before.rootFromWorktree &&
-        after.gitlinks.join("\0") === before.gitlinks.join("\0")));
-  return same
-    ? undefined
-    : {
-        message: "Git repository evidence changed while the file was read",
-        reason: "changed-during-read",
-      };
+interface SourceRootEvidence {
+  /** `dev:ino` of the canonical root the ancestors belong to. */
+  rootIdentity: string;
+  /**
+   * The directories above the root that Git reads `.gitattributes` from, starting at the top of
+   * the repository. Empty when the root is itself the top or is in no repository.
+   */
+  ancestors: readonly AncestorAttributes[];
 }
 
 /**
- * Evidence stays valid only while the authored root still resolves to the same canonical
- * directory (a retargeted ancestor symlink changes which tree supplies the bytes) and its
- * repository stamps are unchanged.
+ * A retargeted ancestor symlink changes which tree supplies the bytes, so the root is resolved
+ * for every read and its ancestors are collected once per canonical root.
  */
-async function isCurrentRepositoryEvidence(
+async function sourceRootEvidence(
+  session: PortableReadSession,
   root: string,
-  evidence: ProvenRepositoryEvidence,
-): Promise<boolean> {
-  const current = await canonicalRootIdentity(root);
-  return (
-    current.canonicalRoot === evidence.canonicalRoot &&
-    current.rootIdentity === evidence.rootIdentity &&
-    (await repositoryStamp(evidence)) === evidence.stamp
+): Promise<SourceRootEvidence> {
+  const { canonicalRoot, rootIdentity } = await canonicalRootIdentity(resolve(root));
+  if (isIsolatedRoot(canonicalRoot)) return { rootIdentity, ancestors: [] };
+  const key = `${canonicalRoot}\0${rootIdentity}`;
+  let ancestors = session.ancestors.get(key);
+  if (ancestors === undefined) {
+    ancestors = collectAncestorAttributes(canonicalRoot);
+    session.ancestors.set(key, ancestors);
+  }
+  return { rootIdentity, ancestors: await ancestors };
+}
+
+async function collectAncestorAttributes(canonicalRoot: string): Promise<AncestorAttributes[]> {
+  const directories: string[] = [];
+  for (let current = canonicalRoot; ; current = dirname(current)) {
+    if (current !== canonicalRoot) directories.push(current);
+    if (await isGitRepositoryEntry(join(current, ".git"))) break;
+    if (dirname(current) === current) return [];
+  }
+  return Promise.all(
+    directories.reverse().map(async (directory) => ({
+      prefix: relative(directory, canonicalRoot).split(sep).join("/").normalize("NFC"),
+      lines: await readAncestorAttributes(join(directory, ".gitattributes")),
+    })),
   );
 }
+
+/**
+ * Whether Git would take this `.git` entry for a repository. Git walks past a directory without
+ * these three entries; a file names the repository of a linked worktree or submodule.
+ */
+async function isGitRepositoryEntry(path: string): Promise<boolean> {
+  try {
+    const entry = await stat(path);
+    if (!entry.isDirectory()) return entry.isFile();
+    const [head, objects, refs] = await Promise.all([
+      lstat(join(path, "HEAD")),
+      stat(join(path, "objects")),
+      stat(join(path, "refs")),
+    ]);
+    return !head.isDirectory() && objects.isDirectory() && refs.isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Rules of a `.gitattributes` above the root. It is not part of the project, so one that is
+ * missing, a link, special, unreadable or oversized is skipped rather than failing every read;
+ * Git also ignores links and unreadable files.
+ */
+async function readAncestorAttributes(path: string): Promise<string[]> {
+  let handle: FileHandle | undefined;
+  try {
+    handle = await openPortableEntry(path);
+    const { size } = await handle.stat({ bigint: true });
+    if (size > GIT_ATTRIBUTES_MAX_BYTES) return [];
+    return gitAttributeLines(new TextDecoder().decode(await readInspectedFile(handle, size)));
+  } catch {
+    return [];
+  } finally {
+    await handle?.close().catch(() => undefined);
+  }
+}
+
+/** Far above any real `.gitattributes`; bounds what one read can allocate. */
+const GIT_ATTRIBUTES_MAX_BYTES = 1024n * 1024n;
 
 async function canonicalRootIdentity(
   root: string,
@@ -1018,7 +912,7 @@ function isIsolatedRoot(canonicalRoot: string): boolean {
 /**
  * @internal Read `root` as a tree outside any Git repository while `action` runs. For private
  * scratch directories written from a complete source snapshot: the snapshot is the evidence, so
- * a repository above the temporary directory, and its attributes, must not apply. Attribute
+ * the attributes of a repository above the temporary directory must not apply. Attribute
  * files inside the tree still do.
  */
 export async function withIsolatedSourceRoot<T>(
@@ -1032,125 +926,6 @@ export async function withIsolatedSourceRoot<T>(
     return await action();
   } finally {
     ISOLATED_ROOTS.delete(canonical);
-  }
-}
-
-async function computeRepositoryEvidence(
-  root: string,
-  git: string | undefined,
-): Promise<RepositoryEvidence> {
-  // Git discovers repositories from the canonical directory, so evaluate the same one.
-  const { canonicalRoot, rootIdentity } = await canonicalRootIdentity(root);
-  if (isIsolatedRoot(canonicalRoot))
-    return { ok: true, kind: "none", canonicalRoot, rootIdentity, stamp: "isolated" };
-  const boundary = await gitBoundaryEvidence(canonicalRoot);
-  if (!boundary.present)
-    return { ok: true, kind: "none", canonicalRoot, rootIdentity, stamp: boundary.stamp };
-  const revParse = await runGit(
-    git,
-    [
-      "-C",
-      canonicalRoot,
-      "rev-parse",
-      "--show-toplevel",
-      "--git-path",
-      "index",
-      "--show-superproject-working-tree",
-    ],
-    64 * 1024,
-  );
-  if (!revParse.ok) {
-    // Git itself found no repository (for example, an ancestor `.git` that is not a valid
-    // repository), so no Git attributes or index entries apply to this tree.
-    return revParse.notRepository
-      ? { ok: true, kind: "none", canonicalRoot, rootIdentity, stamp: boundary.stamp }
-      : { ok: false, failure: revParse.failure };
-  }
-  const lines = revParse.stdout.split("\n");
-  if (lines.at(-1) === "") lines.pop();
-  if (lines.length === 3) {
-    return {
-      ok: false,
-      failure: {
-        message: "Compilation root traverses a checked-out Git submodule",
-        reason: "git-submodule",
-      },
-    };
-  }
-  if (lines.length !== 2 || !isAbsolute(lines[0]) || lines[1].length === 0) {
-    return {
-      ok: false,
-      failure: {
-        message: "Git repository evidence is malformed",
-        reason: "git-evidence-unavailable",
-      },
-    };
-  }
-  const worktree = lines[0];
-  const indexPath = resolve(canonicalRoot, lines[1]);
-  const rootFromWorktree = relative(worktree, canonicalRoot);
-  if (
-    rootFromWorktree === ".." ||
-    rootFromWorktree.startsWith(`..${sep}`) ||
-    isAbsolute(rootFromWorktree)
-  ) {
-    return {
-      ok: false,
-      failure: {
-        message: "Compilation root is outside its Git worktree",
-        reason: "git-evidence-unavailable",
-      },
-    };
-  }
-  const stamp = await worktreeStamp(boundary.stamp, worktree, indexPath);
-  const index = await runGit(git, ["-C", worktree, "ls-files", "--stage", "-z"], 64 * 1024 * 1024);
-  if (!index.ok) return { ok: false, failure: index.failure };
-  const gitlinks: string[] = [];
-  for (const entry of index.stdout.split("\0")) {
-    if (entry.length === 0) continue;
-    const separator = entry.indexOf("\t");
-    if (separator === -1) {
-      return {
-        ok: false,
-        failure: { message: "Git index evidence is malformed", reason: "git-evidence-unavailable" },
-      };
-    }
-    const [mode] = entry.slice(0, separator).split(" ");
-    if (mode === "160000") gitlinks.push(entry.slice(separator + 1));
-  }
-  return {
-    ok: true,
-    kind: "worktree",
-    canonicalRoot,
-    rootIdentity,
-    worktree,
-    rootFromWorktree: rootFromWorktree === "" ? "" : rootFromWorktree.split(sep).join("/"),
-    indexPath,
-    gitlinks,
-    stamp,
-  };
-}
-
-async function repositoryStamp(evidence: ProvenRepositoryEvidence): Promise<string> {
-  if (isIsolatedRoot(evidence.canonicalRoot)) return "isolated";
-  const boundary = await gitBoundaryEvidence(evidence.canonicalRoot);
-  return evidence.kind === "none"
-    ? boundary.stamp
-    : worktreeStamp(boundary.stamp, evidence.worktree, evidence.indexPath);
-}
-
-async function worktreeStamp(boundary: string, worktree: string, indexPath: string) {
-  return [boundary, await entryStamp(indexPath), await entryStamp(join(worktree, ".git"))].join(
-    "\0",
-  );
-}
-
-async function entryStamp(path: string): Promise<string> {
-  try {
-    const stats = await lstat(path, { bigint: true });
-    return stats.isDirectory() ? identityStamp(stats) : statStamp(stats);
-  } catch (error) {
-    return `error:${(error as NodeJS.ErrnoException).code ?? "unknown"}`;
   }
 }
 
@@ -1176,267 +951,6 @@ function statStamp(stats: BigIntStats): string {
     stats.ctimeNs,
     stats.mtimeNs,
   ].join(":");
-}
-
-/**
- * Walk every ancestor for `.git` entries. Any entry Git could treat as a repository marks the
- * tree as possibly inside a worktree; the stamp records all of them so a later change is seen.
- */
-async function gitBoundaryEvidence(
-  canonicalRoot: string,
-): Promise<{ present: boolean; stamp: string }> {
-  let present = false;
-  const parts: string[] = [];
-  let current = canonicalRoot;
-  for (;;) {
-    const marker = join(current, ".git");
-    try {
-      const entry = await lstat(marker, { bigint: true });
-      // Directory timestamps change with every lock file Git creates; identity suffices.
-      parts.push(`${current}\0${entry.isDirectory() ? identityStamp(entry) : statStamp(entry)}`);
-      if (entry.isDirectory()) {
-        try {
-          const head = await lstat(join(marker, "HEAD"), { bigint: true });
-          parts.push(identityStamp(head));
-          present ||= !head.isDirectory();
-        } catch (error) {
-          const code = (error as NodeJS.ErrnoException).code;
-          if (code !== "ENOENT") present = true;
-        }
-      } else {
-        // A gitfile, or anything Git might resolve, needs Git's own answer.
-        present = true;
-      }
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code !== "ENOENT" && code !== "ENOTDIR") {
-        present = true;
-        parts.push(`${current}\0error:${code ?? "unknown"}`);
-      }
-    }
-    const parent = dirname(current);
-    if (parent === current) return { present, stamp: parts.join("\n") };
-    current = parent;
-  }
-}
-
-function isPathAtOrBelow(path: string, ancestor: string): boolean {
-  return path === ancestor || path.startsWith(`${ancestor}/`);
-}
-
-/** Bound each Git process so an unresponsive repository cannot stall compilation. */
-const GIT_TIMEOUT_MS = 30_000;
-
-/**
- * Absolute locations searched for Git. `PATH` is deliberately not consulted: it can contain
- * relative or project-local entries, and evidence about a source tree must not come from an
- * executable that tree (or whoever controls `PATH`) supplies.
- */
-const TRUSTED_GIT_LOCATIONS: Readonly<Record<string, readonly string[]>> = {
-  linux: [
-    "/usr/bin/git",
-    "/bin/git",
-    "/usr/local/bin/git",
-    "/run/current-system/sw/bin/git",
-    "/nix/var/nix/profiles/default/bin/git",
-  ],
-  // Xcode command line tools, Homebrew (Apple silicon, Intel) and MacPorts.
-  darwin: ["/usr/bin/git", "/opt/homebrew/bin/git", "/usr/local/bin/git", "/opt/local/bin/git"],
-  // Git for Windows' default per-machine install, writable only by administrators.
-  win32: ["C:\\Program Files\\Git\\cmd\\git.exe", "C:\\Program Files\\Git\\bin\\git.exe"],
-};
-
-/** @internal Trusted Git locations for the current platform (POSIX defaults elsewhere). */
-export function trustedGitLocations(): readonly string[] {
-  return TRUSTED_GIT_LOCATIONS[process.platform] ?? TRUSTED_GIT_LOCATIONS.linux;
-}
-
-let trustedGit: { platform: string; path: string } | undefined;
-
-/**
- * Validate a caller-configured Git executable path and return it unchanged: a non-empty
- * absolute path without NUL characters. The file itself must pass the same checks as the
- * fixed locations ({@link findTrustedGitExecutable}) before each Git command. Only the API
- * caller sets it; it is never read from project files or the environment.
- *
- * @internal Throws a `TypeError` without echoing the value.
- */
-export function validateGitExecutableOption(value: unknown): string | undefined {
-  if (value === undefined) return undefined;
-  if (
-    typeof value !== "string" ||
-    value.length === 0 ||
-    value.includes("\0") ||
-    !isAbsolute(value)
-  ) {
-    throw new TypeError("gitExecutable must be an absolute path to a Git executable");
-  }
-  return value;
-}
-
-function gitExecutableFor(
-  options: ReadPortableAssetFileOptions,
-  session: PortableReadSession,
-): string | undefined {
-  return options.gitExecutable === undefined
-    ? session.gitExecutable
-    : validateGitExecutableOption(options.gitExecutable);
-}
-
-/**
- * @internal First executable from `candidates` that is owned by root or the current user and
- * not group- or world-writable. Windows has no POSIX owner or mode bits (they are synthesized
- * by Node), so there only the fixed administrator-owned location is trusted.
- */
-export async function findTrustedGitExecutable(
-  candidates: readonly string[] = trustedGitLocations(),
-): Promise<string | undefined> {
-  const euid = typeof process.geteuid === "function" ? process.geteuid() : undefined;
-  for (const candidate of candidates) {
-    try {
-      const stats = await stat(candidate);
-      if (
-        stats.isFile() &&
-        (process.platform === "win32" ||
-          ((stats.mode & 0o111) !== 0 &&
-            (stats.mode & 0o022) === 0 &&
-            (stats.uid === 0 || stats.uid === euid)))
-      ) {
-        return candidate;
-      }
-    } catch {
-      // Try the next location.
-    }
-  }
-  return undefined;
-}
-
-/**
- * Variables that make Git inspect a different repository, index, or attribute source than the
- * one discovered from the compilation root (for example `GIT_DIR=.git` set for a parent
- * repository). Configuration variables such as `GIT_CONFIG_GLOBAL` are kept: they select the
- * caller's own settings, including `safe.directory` and `core.attributesFile`.
- */
-function gitEnvironment(): NodeJS.ProcessEnv {
-  const environment: NodeJS.ProcessEnv = {};
-  for (const [name, value] of Object.entries(process.env)) {
-    if (value === undefined) continue;
-    // Windows environment names are case-insensitive, so compare them in upper case.
-    const upper = name.toUpperCase();
-    if (upper.startsWith("GIT_") && !isGitConfigurationVariable(upper)) continue;
-    if (upper === "LANG" || upper === "LANGUAGE" || upper.startsWith("LC_")) continue;
-    environment[name] = value;
-  }
-  // Stable wording for the failure classification below; no prompts or optional index writes.
-  environment.LC_ALL = "C";
-  environment.GIT_TERMINAL_PROMPT = "0";
-  environment.GIT_OPTIONAL_LOCKS = "0";
-  return environment;
-}
-
-function isGitConfigurationVariable(name: string): boolean {
-  return (
-    name === "GIT_CONFIG_GLOBAL" ||
-    name === "GIT_CONFIG_SYSTEM" ||
-    name === "GIT_CONFIG_NOSYSTEM" ||
-    name === "GIT_CONFIG_COUNT" ||
-    name === "GIT_CONFIG_PARAMETERS" ||
-    /^GIT_CONFIG_(?:KEY|VALUE)_\d+$/u.test(name)
-  );
-}
-
-type GitResult =
-  | { ok: true; stdout: string }
-  | { ok: false; notRepository: boolean; failure: PortableReadFailure };
-
-async function runGit(
-  configured: string | undefined,
-  args: readonly string[],
-  maxBuffer: number,
-): Promise<GitResult> {
-  let git: string | undefined;
-  if (configured !== undefined) {
-    // Checked before every command: the caller chose the path, so nothing is cached.
-    git = await findTrustedGitExecutable([configured]);
-    if (git === undefined) {
-      return {
-        ok: false,
-        notRepository: false,
-        failure: {
-          message: "Configured Git executable was not found or is not trusted",
-          reason: "git-evidence-unavailable",
-        },
-      };
-    }
-  } else {
-    if (trustedGit?.platform !== process.platform) {
-      const path = await findTrustedGitExecutable();
-      trustedGit = path === undefined ? undefined : { platform: process.platform, path };
-    }
-    git = trustedGit?.path;
-  }
-  if (git === undefined) {
-    return {
-      ok: false,
-      notRepository: false,
-      failure: {
-        message: "Git is required inside a Git worktree but was not found in a trusted location",
-        reason: "git-evidence-unavailable",
-      },
-    };
-  }
-  const executable = git;
-  const result = await new Promise<{ error: Error | null; stderr: string; stdout: string }>(
-    (resolvePromise) => {
-      execFile(
-        executable,
-        // Evidence about a tree must not come from code that tree supplies: a repository's own
-        // `core.fsmonitor` would otherwise run its command when Git reads the index.
-        ["-c", "core.fsmonitor=false", ...args],
-        {
-          encoding: "utf8",
-          env: gitEnvironment(),
-          killSignal: "SIGKILL",
-          maxBuffer,
-          timeout: GIT_TIMEOUT_MS,
-          windowsHide: true,
-        },
-        (error, stdout, stderr) =>
-          resolvePromise({ error, stdout: String(stdout), stderr: String(stderr) }),
-      );
-    },
-  );
-  if (result.error === null) return { ok: true, stdout: result.stdout };
-  if (result.stderr.includes("detected dubious ownership")) {
-    return {
-      ok: false,
-      notRepository: false,
-      failure: {
-        message: "Git refuses to inspect a worktree owned by another user",
-        reason: "git-repository-untrusted",
-      },
-    };
-  }
-  if (/^fatal: not a git repository \(or any (?:of the )?parent/mu.test(result.stderr)) {
-    return {
-      ok: false,
-      notRepository: true,
-      failure: {
-        message: "Git repository boundary could not be proven",
-        reason: "git-evidence-unavailable",
-      },
-    };
-  }
-  return {
-    ok: false,
-    notRepository: false,
-    failure: {
-      message: (result.error as { killed?: boolean }).killed
-        ? "Git repository evidence timed out"
-        : "Git repository boundary could not be proven",
-      reason: "git-evidence-unavailable",
-    },
-  };
 }
 
 type AnchoredGitBoundaryProof =
@@ -1495,57 +1009,7 @@ async function anchoredGitBoundaryFingerprint(
   }
 }
 
-/** Evaluate the exact path with Git, including ancestor, info, and configured attributes. */
-async function effectiveGitAttributeFailure(
-  worktree: string,
-  worktreePath: string,
-  git: string | undefined,
-): Promise<PortableReadFailure | undefined> {
-  const result = await runGit(
-    git,
-    ["-C", worktree, "check-attr", "-z", "filter", "working-tree-encoding", "--", worktreePath],
-    64 * 1024,
-  );
-  if (!result.ok) {
-    return result.notRepository
-      ? {
-          message: "Effective Git attributes could not be evaluated safely",
-          reason: "git-evidence-unavailable",
-        }
-      : result.failure;
-  }
-  const fields = result.stdout.split("\0");
-  if (fields.at(-1) === "") fields.pop();
-  if (fields.length !== 6) {
-    return {
-      message: "Effective Git attribute output is malformed",
-      reason: "git-evidence-unavailable",
-    };
-  }
-  const values = new Map<string, string>();
-  for (let index = 0; index < fields.length; index += 3) {
-    if (fields[index] !== worktreePath) {
-      return {
-        message: "Effective Git attribute path binding changed",
-        reason: "git-evidence-unavailable",
-      };
-    }
-    values.set(fields[index + 1], fields[index + 2]);
-  }
-  // `-filter` (unset) and an unspecified attribute both leave the bytes as stored.
-  if (
-    !isIneffectiveGitAttribute(values.get("filter")) ||
-    !isIneffectiveGitAttribute(values.get("working-tree-encoding"))
-  ) {
-    return {
-      message: "Effective Git content filters or working-tree encoding are not portable",
-      reason: "git-filtered",
-    };
-  }
-  return undefined;
-}
-
-/** Attributes collected outside a worktree that would make Git change the stored bytes. */
+/** Attributes that make Git store other bytes than the worktree holds. */
 function filteredAttributesFailure(
   attributes: EffectiveGitAttributes,
 ): PortableReadFailure | undefined {
@@ -1568,15 +1032,25 @@ interface EffectiveGitAttributes {
   macros: Set<string>;
 }
 
-/**
- * Apply one `.gitattributes` file outside a Git worktree. A line matters only when it can
- * affect `filter` or `working-tree-encoding`; it fails the read only when its pattern could
- * match `relativePath` and that match cannot be decided exactly.
- */
+/** Rules of the directories above the root, from the top of the repository down. */
+function applyAncestorAttributes(
+  ancestors: readonly AncestorAttributes[],
+  path: string,
+  state: EffectiveGitAttributes,
+): PortableReadFailure | undefined {
+  for (const [index, { prefix, lines }] of ancestors.entries()) {
+    const failure = applyGitAttributeLines(lines, `${prefix}/${path}`, state, index === 0);
+    if (failure !== undefined) return failure;
+  }
+  return undefined;
+}
+
+/** Apply one `.gitattributes` file at or below the root; `relativePath` is relative to it. */
 async function applyGitAttributes(
   openAttributes: () => Promise<FileHandle>,
   relativePath: string,
   state: EffectiveGitAttributes,
+  top: boolean,
 ): Promise<PortableReadFailure | undefined> {
   let handle: FileHandle | undefined;
   try {
@@ -1588,7 +1062,10 @@ async function applyGitAttributes(
         reason: "git-filtered",
       };
     }
-    const bytes = await handle.readFile();
+    if (before.size > GIT_ATTRIBUTES_MAX_BYTES) {
+      return { message: "Git attribute evidence exceeds the size limit", reason: "git-filtered" };
+    }
+    const bytes = await readInspectedFile(handle, before.size);
     const after = await handle.stat({ bigint: true });
     if (!hasStableFileIdentity(before, after)) {
       return {
@@ -1602,66 +1079,7 @@ async function applyGitAttributes(
     } catch {
       return { message: "Git attribute evidence is not strict UTF-8", reason: "git-filtered" };
     }
-    const unprovable = (message: string): PortableReadFailure => ({
-      message,
-      reason: "git-filtered",
-    });
-    const lines = source
-      .split(/\r?\n/u)
-      .map((line) => line.trim())
-      .filter((line) => line.length > 0 && !line.startsWith("#"));
-    // Git resolves macros after reading every definition, so collect filtering macros (and
-    // macros that expand to them, in any order) before applying any rule.
-    const definitions = lines.flatMap((line) => {
-      const parsed = splitGitAttributeLine(line);
-      return parsed?.pattern.startsWith("[attr]") ? [parsed] : [];
-    });
-    for (let changed = true; changed;) {
-      changed = false;
-      for (const definition of definitions) {
-        const name = definition.pattern.slice("[attr]".length);
-        if (
-          !state.macros.has(name) &&
-          definition.fields.some(
-            (token) =>
-              isPortableAttributeToken(token) || state.macros.has(attributeTokenName(token)),
-          )
-        ) {
-          state.macros.add(name);
-          changed = true;
-        }
-      }
-    }
-    for (const line of lines) {
-      const parsed = splitGitAttributeLine(line);
-      if (parsed === undefined) {
-        if (/(?:filter|working-tree-encoding)/u.test(line) || state.macros.size > 0) {
-          return unprovable(
-            "Quoted Git attribute patterns cannot be proven by the filesystem compiler",
-          );
-        }
-        continue;
-      }
-      const { pattern, fields } = parsed;
-      const relevant = fields.some(
-        (token) => isPortableAttributeToken(token) || state.macros.has(attributeTokenName(token)),
-      );
-      if (pattern.startsWith("[attr]")) continue;
-      // Git ignores negative patterns in attribute files.
-      if (!relevant || pattern.startsWith("!")) continue;
-      const match = gitAttributePatternMatch(pattern, relativePath);
-      if (match === "no") continue;
-      if (match === "unknown") {
-        return unprovable("Git attribute pattern cannot be proven by the filesystem compiler");
-      }
-      for (const token of fields) {
-        if (state.macros.has(attributeTokenName(token))) {
-          return unprovable("Git attribute macros cannot be proven by the filesystem compiler");
-        }
-        applyAttributeToken(token, state);
-      }
-    }
-    return undefined;
+    return applyGitAttributeLines(gitAttributeLines(source), relativePath, state, top);
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     return code === "ENOENT"
@@ -1673,6 +1091,78 @@ async function applyGitAttributes(
   } finally {
     await handle?.close().catch(() => undefined);
   }
+}
+
+function gitAttributeLines(source: string): string[] {
+  return source
+    .split(/\r?\n/u)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0 && !line.startsWith("#"));
+}
+
+/**
+ * Apply the rules of one `.gitattributes` file. A line matters only when it can affect `filter`
+ * or `working-tree-encoding` and its pattern matches `relativePath`. Git accepts macro
+ * definitions only in the file at the `top` of the repository.
+ */
+function applyGitAttributeLines(
+  lines: readonly string[],
+  relativePath: string,
+  state: EffectiveGitAttributes,
+  top: boolean,
+): PortableReadFailure | undefined {
+  // Git resolves macros after reading every definition, so collect filtering macros (and
+  // macros that expand to them, in any order) before applying any rule.
+  const definitions = top
+    ? lines.flatMap((line) => {
+        const parsed = splitGitAttributeLine(line);
+        return parsed?.pattern.startsWith("[attr]") ? [parsed] : [];
+      })
+    : [];
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const definition of definitions) {
+      const name = definition.pattern.slice("[attr]".length);
+      if (
+        !state.macros.has(name) &&
+        definition.fields.some(
+          (token) => isPortableAttributeToken(token) || state.macros.has(attributeTokenName(token)),
+        )
+      ) {
+        state.macros.add(name);
+        changed = true;
+      }
+    }
+  }
+  for (const line of lines) {
+    const parsed = splitGitAttributeLine(line);
+    if (parsed === undefined) {
+      if (/(?:filter|working-tree-encoding)/u.test(line) || state.macros.size > 0) {
+        return {
+          message: "Quoted Git attribute patterns cannot be proven by the filesystem compiler",
+          reason: "git-filtered",
+        };
+      }
+      continue;
+    }
+    const { pattern, fields } = parsed;
+    const relevant = fields.some(
+      (token) => isPortableAttributeToken(token) || state.macros.has(attributeTokenName(token)),
+    );
+    // Git ignores negative patterns in attribute files.
+    if (!relevant || pattern.startsWith("[attr]") || pattern.startsWith("!")) continue;
+    if (!gitAttributePatternMatches(pattern, relativePath)) continue;
+    for (const token of fields) {
+      if (state.macros.has(attributeTokenName(token))) {
+        return {
+          message: "Git attribute macros cannot be proven by the filesystem compiler",
+          reason: "git-filtered",
+        };
+      }
+      applyAttributeToken(token, state);
+    }
+  }
+  return undefined;
 }
 
 function openAnchoredAttributes(directory: FileHandle): Promise<FileHandle> {
@@ -1756,114 +1246,172 @@ function isPortableAttributeToken(token: string): boolean {
 }
 
 /**
- * Decide whether a Git attribute pattern matches `relativePath`. Wildcards (`*`, `?`) and a
- * double asterisk forming a whole leading, trailing, or middle path component are matched
- * exactly, byte by byte as Git does. Bracket expressions, escapes, and other double asterisks
- * are over-approximated: a pattern that cannot match even then is "no", otherwise "unknown".
+ * Whether a Git attribute pattern matches `relativePath`, byte by byte as Git's `wildmatch`: a
+ * pattern without a slash is compared with the file name, any other with the whole path.
  */
-function gitAttributePatternMatch(pattern: string, relativePath: string): "yes" | "no" | "unknown" {
-  if (pattern.length === 0 || pattern.endsWith("/")) return "no";
+function gitAttributePatternMatches(pattern: string, relativePath: string): boolean {
+  if (pattern.length === 0 || pattern.endsWith("/")) return false;
   const anchored = pattern.startsWith("/");
   const body = anchored ? pattern.slice(1) : pattern;
-  const candidate =
-    anchored || body.includes("/") ? relativePath : (relativePath.split("/").at(-1) ?? "");
-  const glob = compileGlob(body);
-  if (!matchGlob(glob.tokens, new TextEncoder().encode(candidate))) return "no";
-  return glob.exact ? "yes" : "unknown";
+  const wholePath = anchored || body.includes("/");
+  const candidate = wholePath ? relativePath : (relativePath.split("/").at(-1) ?? "");
+  const encoder = new TextEncoder();
+  const tokens = compileGlob(encoder.encode(body), wholePath);
+  return tokens !== undefined && matchGlob(tokens, encoder.encode(candidate));
 }
 
-const SLASH = 0x2f;
+const byteOf = (character: string) => character.charCodeAt(0);
+const SLASH = byteOf("/");
+const STAR = byteOf("*");
+const BACKSLASH = byteOf("\\");
+const BRACKET_OPEN = byteOf("[");
+const BRACKET_CLOSE = byteOf("]");
 
 type GlobToken =
   | { kind: "byte"; value: number }
-  /** One byte; `slash` allows `/`. */
-  | { kind: "one"; slash: boolean }
+  /** One byte other than `/`; `set` limits which. */
+  | { kind: "one"; set?: ReadonlySet<number>; negated?: boolean }
   /** Zero or more bytes; `slash` allows `/`. */
   | { kind: "star"; slash: boolean }
   /** Optional group: either skip the next `length` tokens or match them. */
   | { kind: "optional"; length: number };
 
-function compileGlob(pattern: string): { tokens: GlobToken[]; exact: boolean } {
+/** Tokens of a pattern, or `undefined` for one that Git never matches. */
+function compileGlob(pattern: Uint8Array, wholePath: boolean): GlobToken[] | undefined {
   const tokens: GlobToken[] = [];
-  const encoder = new TextEncoder();
-  const literal = (text: string) => {
-    for (const value of encoder.encode(text)) tokens.push({ kind: "byte", value });
-  };
-  let exact = true;
   for (let index = 0; index < pattern.length; index++) {
-    const character = pattern[index];
-    if (character === "*" && pattern[index + 1] === "*") {
+    const value = pattern[index];
+    if (value === STAR) {
       let end = index;
-      while (pattern[end] === "*") end++;
-      const atStart = index === 0 || pattern[index - 1] === "/";
-      const atEnd = end === pattern.length || pattern[end] === "/";
-      if (atStart && atEnd && end - index === 2) {
-        if (end === pattern.length) {
-          tokens.push({ kind: "star", slash: true });
-        } else {
-          // A double-asterisk component followed by `/` matches zero or more whole directories.
-          tokens.push({ kind: "optional", length: 2 });
-          tokens.push({ kind: "star", slash: true });
-          tokens.push({ kind: "byte", value: SLASH });
-          end++;
-        }
-      } else {
-        // Git treats these asterisks like `*`; any bytes is a superset.
+      while (pattern[end] === STAR) end++;
+      const component =
+        end - index > 1 &&
+        (index === 0 || pattern[index - 1] === SLASH) &&
+        (end === pattern.length ||
+          pattern[end] === SLASH ||
+          (pattern[end] === BACKSLASH && pattern[end + 1] === SLASH));
+      if (!component || !wholePath) {
+        tokens.push({ kind: "star", slash: false });
+      } else if (pattern[end] !== SLASH) {
         tokens.push({ kind: "star", slash: true });
-        exact = false;
+      } else {
+        // A double-asterisk component followed by `/` matches zero or more whole directories.
+        tokens.push({ kind: "optional", length: 2 });
+        tokens.push({ kind: "star", slash: true });
+        tokens.push({ kind: "byte", value: SLASH });
+        end++;
       }
       index = end - 1;
-    } else if (character === "*") {
-      tokens.push({ kind: "star", slash: false });
-    } else if (character === "?") {
-      tokens.push({ kind: "one", slash: false });
-    } else if (character === "[") {
-      exact = false;
-      const end = bracketExpressionEnd(pattern, index);
-      if (end === undefined) {
-        // Not confidently parsed: let the rest of the pattern match anything.
-        tokens.push({ kind: "star", slash: true });
-        break;
-      }
-      // A bracket expression matches one character, which may span several bytes.
-      tokens.push({ kind: "star", slash: false });
-      index = end;
-    } else if (character === "\\") {
-      exact = false;
-      if (index + 1 >= pattern.length) {
-        tokens.push({ kind: "star", slash: true });
-        break;
-      }
-      const escaped = String.fromCodePoint(pattern.codePointAt(index + 1) ?? 0);
-      literal(escaped);
-      index += escaped.length;
+    } else if (value === byteOf("?")) {
+      tokens.push({ kind: "one" });
+    } else if (value === BRACKET_OPEN) {
+      const bracket = parseBracketExpression(pattern, index);
+      if (bracket === undefined) return undefined;
+      tokens.push({ kind: "one", set: bracket.set, negated: bracket.negated });
+      index = bracket.end;
+    } else if (value === BACKSLASH) {
+      if (++index >= pattern.length) return undefined;
+      tokens.push({ kind: "byte", value: pattern[index] });
     } else {
-      const text = String.fromCodePoint(pattern.codePointAt(index) ?? 0);
-      literal(text);
-      index += text.length - 1;
+      tokens.push({ kind: "byte", value });
     }
   }
-  return { tokens, exact };
+  return tokens;
 }
 
-/** Index of the `]` closing the bracket expression at `start`, including POSIX classes. */
-function bracketExpressionEnd(pattern: string, start: number): number | undefined {
+/** Inclusive byte ranges of each POSIX class in the C locale. */
+const POSIX_CLASSES: Readonly<Record<string, readonly (readonly [number, number])[]>> = {
+  alnum: [
+    [0x30, 0x39],
+    [0x41, 0x5a],
+    [0x61, 0x7a],
+  ],
+  alpha: [
+    [0x41, 0x5a],
+    [0x61, 0x7a],
+  ],
+  blank: [
+    [0x09, 0x09],
+    [0x20, 0x20],
+  ],
+  cntrl: [
+    [0x00, 0x1f],
+    [0x7f, 0x7f],
+  ],
+  digit: [[0x30, 0x39]],
+  graph: [[0x21, 0x7e]],
+  lower: [[0x61, 0x7a]],
+  print: [[0x20, 0x7e]],
+  punct: [
+    [0x21, 0x2f],
+    [0x3a, 0x40],
+    [0x5b, 0x60],
+    [0x7b, 0x7e],
+  ],
+  // Git's own table leaves out vertical tab and form feed.
+  space: [
+    [0x09, 0x0a],
+    [0x0d, 0x0d],
+    [0x20, 0x20],
+  ],
+  upper: [[0x41, 0x5a]],
+  xdigit: [
+    [0x30, 0x39],
+    [0x41, 0x46],
+    [0x61, 0x66],
+  ],
+};
+
+/** The bytes a bracket expression names; `undefined` when it is unterminated or malformed. */
+function parseBracketExpression(
+  pattern: Uint8Array,
+  start: number,
+): { set: Set<number>; negated: boolean; end: number } | undefined {
+  const set = new Set<number>();
   let index = start + 1;
-  if (pattern[index] === "!" || pattern[index] === "^") index++;
-  if (pattern[index] === "]") index++;
-  while (index < pattern.length) {
-    const character = pattern[index];
-    if (character === "]") return index;
-    if (character === "[" && [":", ".", "="].includes(pattern[index + 1] ?? "")) {
-      const close = pattern.indexOf(`${pattern[index + 1]}]`, index + 2);
-      if (close === -1) return undefined;
-      index = close + 2;
+  const negated = pattern[index] === byteOf("!") || pattern[index] === byteOf("^");
+  if (negated) index++;
+  // The byte a following `-` ranges from; none after a range or a class.
+  let previous: number | undefined;
+  for (let first = true; first || pattern[index] !== BRACKET_CLOSE; first = false, index++) {
+    if (index >= pattern.length) return undefined;
+    let value = pattern[index];
+    if (
+      value === byteOf("-") &&
+      previous !== undefined &&
+      index + 1 < pattern.length &&
+      pattern[index + 1] !== BRACKET_CLOSE
+    ) {
+      value = pattern[++index];
+      if (value === BACKSLASH) {
+        if (++index >= pattern.length) return undefined;
+        value = pattern[index];
+      }
+      for (let member = previous; member <= value; member++) set.add(member);
+      previous = undefined;
       continue;
     }
-    if (character === "\\") index++;
-    index++;
+    if (value === BRACKET_OPEN && pattern[index + 1] === byteOf(":")) {
+      const close = pattern.indexOf(BRACKET_CLOSE, index + 2);
+      if (close === -1) return undefined;
+      if (close > index + 2 && pattern[close - 1] === byteOf(":")) {
+        const name = String.fromCharCode(...pattern.subarray(index + 2, close - 1));
+        if (!Object.hasOwn(POSIX_CLASSES, name)) return undefined;
+        for (const [from, to] of POSIX_CLASSES[name])
+          for (let member = from; member <= to; member++) set.add(member);
+        previous = undefined;
+        index = close;
+        continue;
+      }
+    }
+    if (value === BACKSLASH) {
+      if (++index >= pattern.length) return undefined;
+      value = pattern[index];
+    }
+    set.add(value);
+    previous = value;
   }
-  return undefined;
+  return { set, negated, end: index };
 }
 
 /** Linear-time simulation of the token automaton: O(tokens * candidate bytes). */
@@ -1874,14 +1422,18 @@ function matchGlob(tokens: readonly GlobToken[], candidate: Uint8Array): boolean
     for (const state of states) {
       const token = tokens[state];
       if (token === undefined || token.kind === "optional") continue;
-      if (token.kind === "byte" ? token.value === value : token.slash || value !== SLASH) {
-        next.push(token.kind === "star" ? state : state + 1);
-      }
+      if (globTokenAccepts(token, value)) next.push(token.kind === "star" ? state : state + 1);
     }
     states = closeGlobStates(tokens, next);
     if (states.size === 0) return false;
   }
   return states.has(tokens.length);
+}
+
+function globTokenAccepts(token: Exclude<GlobToken, { kind: "optional" }>, value: number): boolean {
+  if (token.kind === "byte") return token.value === value;
+  if (token.kind === "star") return token.slash || value !== SLASH;
+  return value !== SLASH && (token.set === undefined || token.set.has(value) !== token.negated);
 }
 
 function closeGlobStates(tokens: readonly GlobToken[], initial: readonly number[]): Set<number> {

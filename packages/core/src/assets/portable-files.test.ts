@@ -17,12 +17,10 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/tes
 import {
   DEFAULT_FILE_SAFETY,
   classifyPortableNavigationPath,
-  findTrustedGitExecutable,
   portableReadFailureReason,
   readPortableAssetFile,
   readPortableAssetFileWithReadHookForTest,
   readPortableAssetFileWithTraversalHookForTest,
-  trustedGitLocations,
   usesPortableFileReads,
   type FileSafety,
 } from "./files";
@@ -280,30 +278,18 @@ describe.each(PLATFORMS)("portable reads on %s", (platform) => {
     });
   });
 
-  // Runs the real Git, whose first start on a CI runner (the macOS Xcode shim) can take seconds.
-  const realGit = { timeout: 30_000 };
-  test("refuses a nested Git worktree and asks Git inside a worktree", realGit, async () => {
+  test("refuses a nested Git worktree and applies attributes above the root", async () => {
     const root = await fixture();
     await mkdir(join(root, "assets", ".git"));
-    expect(reasonOf(await readPortableAssetFile({ root, path: "assets/hero.png" }))).toBe(
-      "git-submodule",
-    );
+    const read = (from: string, path: string) => readPortableAssetFile({ root: from, path });
+    expect(reasonOf(await read(root, "assets/hero.png"))).toBe("git-submodule");
     await rm(join(root, "assets", ".git"), { recursive: true });
 
-    // A minimal worktree whose only filter is in .git/info/attributes, which only Git sees.
-    await mkdir(join(root, ".git", "info"), { recursive: true });
-    await mkdir(join(root, ".git", "objects"));
-    await mkdir(join(root, ".git", "refs", "heads"), { recursive: true });
+    await mkdir(join(root, ".git", "objects"), { recursive: true });
+    await mkdir(join(root, ".git", "refs"));
     await writeFile(join(root, ".git", "HEAD"), "ref: refs/heads/main\n");
-    await writeFile(join(root, ".git", "config"), "[core]\n\trepositoryformatversion = 0\n");
-    await writeFile(join(root, ".git", "info", "attributes"), "*.png filter=lfs\n");
-    const reason = reasonOf(await readPortableAssetFile({ root, path: "assets/hero.png" }));
-    // Simulated Windows on a Linux host finds no Git in Program Files and fails closed.
-    expect(reason).toBe(
-      (await findTrustedGitExecutable()) === undefined
-        ? "git-evidence-unavailable"
-        : "git-filtered",
-    );
+    await writeFile(join(root, ".gitattributes"), "assets/*.png filter=lfs\n");
+    expect(reasonOf(await read(join(root, "assets"), "hero.png"))).toBe("git-filtered");
   });
 
   test(`${platform === "win32" ? "drops" : "keeps"} the executable-bit check`, async () => {
@@ -324,18 +310,6 @@ describe.each(PLATFORMS)("portable reads on %s", (platform) => {
     if (platform === "win32") expect(result).toMatchObject({ ok: true });
     else if (sparse.blocks * 512 < sparse.size) expect(reasonOf(result)).toBe("special-file");
     else expect(result).toMatchObject({ ok: true });
-  });
-
-  test(`trusts Git ${platform === "win32" ? "by fixed location" : "by owner and mode"}`, async () => {
-    const root = await fixture();
-    const plain = join(root, "git-plain");
-    await writeFile(plain, "data\n");
-    await chmod(plain, 0o644);
-    expect(trustedGitLocations()[0]).toBe(
-      platform === "win32" ? "C:\\Program Files\\Git\\cmd\\git.exe" : "/usr/bin/git",
-    );
-    // Windows reports no execute bits or owner, so only the location can establish trust.
-    expect(await findTrustedGitExecutable([plain])).toBe(platform === "win32" ? plain : undefined);
   });
 
   test("classifies directories without following links", async (context) => {

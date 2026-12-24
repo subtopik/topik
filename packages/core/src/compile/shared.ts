@@ -40,8 +40,6 @@ export interface CompileReadOptions {
    * unavailable (every platform except Linux). Defaults to `DEFAULT_FILE_SAFETY`.
    */
   fileSafety?: FileSafety;
-  /** Absolute path of the Git executable used inside a Git checkout; see `CompileOptions`. */
-  gitExecutable?: string;
 }
 
 export interface CompileValidationOptions {

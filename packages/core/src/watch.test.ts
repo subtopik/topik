@@ -229,12 +229,6 @@ describe("watch", () => {
     },
   );
 
-  test("rejects a malformed Git executable before watching", async () => {
-    await expect(watch({ dir, gitExecutable: "git" })).rejects.toThrow(
-      new TypeError("gitExecutable must be an absolute path to a Git executable"),
-    );
-  });
-
   test("keeps the default debounce interval", () => {
     expect(DEFAULT_WATCH_DEBOUNCE_MS).toBe(100);
   });

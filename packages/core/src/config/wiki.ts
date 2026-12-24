@@ -341,14 +341,21 @@ export type WikiConfig = z.infer<typeof wikiConfigSchema>;
 
 export function parseWikiConfig(raw: unknown): WikiConfig {
   rejectMisspelledKeys(raw, Object.keys(wikiConfigSchema.shape));
-  if (exceedsWikiNavigationDepth((raw as { navigation?: unknown } | null | undefined)?.navigation))
-    throw new z.ZodError([
-      {
-        code: "custom",
-        path: ["navigation"],
-        message: WIKI_NAVIGATION_DEPTH_MESSAGE,
-        input: undefined,
-      },
-    ]);
-  return wikiConfigSchema.parse(raw);
+  checkNavigationDepth((raw as { navigation?: unknown } | null | undefined)?.navigation);
+  const config = wikiConfigSchema.parse(raw);
+  // Parsing adds the empty `children` that a group may leave out, which is one more level.
+  checkNavigationDepth(config.navigation);
+  return config;
+}
+
+function checkNavigationDepth(navigation: unknown): void {
+  if (!exceedsWikiNavigationDepth(navigation)) return;
+  throw new z.ZodError([
+    {
+      code: "custom",
+      path: ["navigation"],
+      message: WIKI_NAVIGATION_DEPTH_MESSAGE,
+      input: undefined,
+    },
+  ]);
 }

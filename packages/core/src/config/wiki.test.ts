@@ -293,4 +293,16 @@ describe("navigation depth", () => {
         }),
       );
   });
+
+  test("counts the children a group leaves out", () => {
+    let node: unknown = { type: "group", title: "Last" };
+    for (let level = 0; level < 31; level++)
+      node = { type: "group", title: "Group", children: [node] };
+    const config = parseWikiConfig({ id: "docs", title: "Docs", navigation: [node] });
+    expect(parseWikiConfig(config)).toEqual(config);
+    const deeper = { type: "group", title: "Group", children: [node] };
+    expect(() => parseWikiConfig({ id: "docs", title: "Docs", navigation: [deeper] })).toThrow(
+      "Navigation must not nest more than 32 levels",
+    );
+  });
 });

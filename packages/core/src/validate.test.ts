@@ -560,7 +560,7 @@ describe("validateResourceContent", () => {
 
 describe("Wiki navigation depth", () => {
   const nested = (levels: number) => {
-    let node: unknown = { type: "page", title: "Start", path: "start", page: "start" };
+    let node: unknown = { type: "page", slug: "start", page: "start" };
     for (let level = 0; level < levels; level++)
       node = { type: "group", title: "Group", children: [node] };
     return {
@@ -578,7 +578,7 @@ describe("Wiki navigation depth", () => {
   };
 
   test("accepts 32 levels and reports more as an error", () => {
-    expect(validateResources([nested(32)]).errors).not.toContainEqual(depthError);
+    expect(validateResources([nested(32)])).toEqual({ valid: true, errors: [] });
     for (const levels of [33, 20_000])
       expect(validateResources([nested(levels)])).toEqual({ valid: false, errors: [depthError] });
   });
@@ -600,8 +600,13 @@ describe("Wiki navigation depth", () => {
     }
   });
 
-  test("checks references down to the limit and does not overflow below it", () => {
-    expect(validateResourceGraph([nested(32)]).errors).toHaveLength(1);
-    expect(validateResourceGraph([nested(20_000)]).errors).toEqual([]);
+  test("checks references at any depth", () => {
+    for (const levels of [2, 33, 20_000])
+      expect(validateResourceGraph([nested(levels)]).errors).toEqual([
+        expect.objectContaining({
+          id: "reference-unresolved",
+          path: `/spec/navigation/0${"/children/0".repeat(levels)}/page`,
+        }),
+      ]);
   });
 });

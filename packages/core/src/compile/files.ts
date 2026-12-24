@@ -13,8 +13,9 @@ const SAFE_READ_FLAGS =
   (typeof constants.O_NONBLOCK === "number" ? constants.O_NONBLOCK : 0);
 
 /**
- * Largest Markdown document that is read. It holds any admissible one: content of up to 1,000,000
- * characters takes at most 3 bytes each, and frontmatter is limited to 1 MiB.
+ * Largest Markdown document that is read. The other limits allow about 4 MB: 1,000,000 characters
+ * of content at up to 3 bytes each, and 1 MiB of frontmatter. Only padding they do not count, such
+ * as spaces after a frontmatter fence, can make an otherwise admissible file larger.
  */
 export const DOCUMENT_MAX_BYTES = 4 * 1024 * 1024;
 

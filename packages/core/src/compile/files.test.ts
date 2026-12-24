@@ -408,17 +408,46 @@ test.for(platforms)(
   },
 );
 
+/** Count the bytes read through opened files, and run `beforeRead` before the first read. */
+async function countReads(beforeRead = async () => {}) {
+  const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+  const count = { bytes: 0 };
+  let started = false;
+  vi.mocked(open).mockImplementation(async (...args) => {
+    const handle = await actual.open(...args);
+    const read = handle.read.bind(handle) as (...values: unknown[]) => Promise<{
+      bytesRead: number;
+    }>;
+    handle.read = (async (...values: unknown[]) => {
+      if (!started) {
+        started = true;
+        await beforeRead();
+      }
+      const result = await read(...values);
+      count.bytes += result.bytesRead;
+      return result;
+    }) as unknown as typeof handle.read;
+    handle.readFile = (() => {
+      throw new Error("Not bounded");
+    }) as typeof handle.readFile;
+    return handle;
+  });
+  return count;
+}
+
 test("refuses a document over the size limit without reading it", async () => {
   const path = join(root, "pages/large.md");
   await writeFile(path, "# Large\n");
   await truncate(path, DOCUMENT_MAX_BYTES);
   expect(await readRegularFileWithinRoot(path, root)).toHaveLength(DOCUMENT_MAX_BYTES);
-  // Sparse, so it takes no disk space; reading it would fail differently.
+  // Sparse, so it takes no disk space.
   await truncate(path, 3 * 1024 ** 3);
+  const count = await countReads();
   await expect(readRegularFileWithinRoot(path, root)).rejects.toMatchObject({
     id: "document-too-large",
     location: "pages/large.md",
   });
+  expect(count.bytes).toBe(0);
   await writeFile(join(root, "wiki.yaml"), "id: tw\ntitle: Wiki\nnavigation:\n  - pages/large\n");
   await expect(compileWiki({ dir: root })).rejects.toMatchObject({
     id: "document-too-large",
@@ -431,19 +460,9 @@ test.each([
   ["stops reading a document that grows past the limit", DOCUMENT_MAX_BYTES, false],
 ])("%s after its size was read", async (_case, added, accepted) => {
   const path = join(root, "pages/intro.md");
-  const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
-  vi.mocked(open).mockImplementation(async (...args) => {
-    const handle = await actual.open(...args);
-    const read = handle.read.bind(handle) as (...values: unknown[]) => Promise<unknown>;
-    let grown = false;
-    handle.read = (async (...values: unknown[]) => {
-      if (!grown) await appendFile(path, "x".repeat(added));
-      grown = true;
-      return read(...values);
-    }) as typeof handle.read;
-    return handle;
-  });
+  const count = await countReads(() => appendFile(path, "x".repeat(added)));
   const reading = readRegularFileWithinRoot(path, root, "utf8");
   if (accepted) expect(await reading).toBe(`# Contained\n${"x".repeat(added)}`);
   else await expect(reading).rejects.toMatchObject({ id: "document-too-large" });
+  expect(count.bytes).toBeLessThanOrEqual(DOCUMENT_MAX_BYTES + 1);
 });

@@ -27,6 +27,8 @@ import {
 
 // Swap a file between the reader's inspection and its open, without changing what is read.
 const openSwap = vi.hoisted(() => ({ target: "", replacement: "" }));
+// Fail to open a path, or to inspect the handle it opened; count the handles closed.
+const failure = vi.hoisted(() => ({ open: "", inspect: "", closed: 0 }));
 // Report resolved paths decomposed, as HFS+ (and APFS for NFD-created names) does.
 const realpathForm = vi.hoisted(() => ({ decompose: false }));
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -42,7 +44,18 @@ vi.mock("node:fs/promises", async (importOriginal) => {
         await actual.rename(openSwap.replacement, openSwap.target);
         openSwap.target = "";
       }
-      return actual.open(...args);
+      const error = Object.assign(new Error("Injected failure"), { code: "EIO" });
+      if (String(args[0]) === failure.open) throw error;
+      const handle = await actual.open(...args);
+      if (String(args[0]) === failure.inspect) {
+        const close = handle.close.bind(handle);
+        handle.stat = (() => Promise.reject(error)) as typeof handle.stat;
+        handle.close = () => {
+          failure.closed++;
+          return close();
+        };
+      }
+      return handle;
     }) as typeof actual.open,
   };
 });
@@ -290,6 +303,26 @@ describe.each(PLATFORMS)("portable reads on %s", (platform) => {
     await writeFile(join(root, ".git", "HEAD"), "ref: refs/heads/main\n");
     await writeFile(join(root, ".gitattributes"), "assets/*.png filter=lfs\n");
     expect(reasonOf(await read(join(root, "assets"), "hero.png"))).toBe("git-filtered");
+  });
+
+  test("keeps the attributes above the root when repository metadata cannot be read", async () => {
+    const root = await fixture();
+    await writeFile(join(root, ".git"), "gitdir: ../elsewhere\n");
+    await writeFile(join(root, ".gitattributes"), "assets/*.png filter=lfs\n");
+    const read = () => readPortableAssetFile({ root: join(root, "assets"), path: "hero.png" });
+    expect(reasonOf(await read())).toBe("git-filtered");
+    try {
+      failure.open = join(root, ".git");
+      expect(reasonOf(await read())).toBe("git-filtered");
+      failure.open = "";
+      failure.inspect = join(root, ".gitattributes");
+      failure.closed = 0;
+      await read();
+      expect(failure.closed).toBe(1);
+    } finally {
+      failure.open = "";
+      failure.inspect = "";
+    }
   });
 
   test(`${platform === "win32" ? "drops" : "keeps"} the executable-bit check`, async () => {

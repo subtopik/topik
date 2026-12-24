@@ -191,8 +191,6 @@ export function usesPortableFileReads(fileSafety: FileSafety = DEFAULT_FILE_SAFE
 
 /** @internal State shared by the reads of one compilation. */
 export interface PortableReadSession {
-  /** Rules of the `.gitattributes` files above the roots, by path, with the file's stamp. */
-  readonly ancestors: Map<string, { stamp: string; rules: readonly GitAttributeRule[] }>;
   /**
    * Completed and in-flight file reads of this session, so one compilation reads each file
    * once (a download link is proved by the link check and then compiled as an Asset) and
@@ -206,7 +204,7 @@ export interface PortableReadSession {
 export function createPortableReadSession(
   fileSafety: FileSafety = DEFAULT_FILE_SAFETY,
 ): PortableReadSession {
-  return { ancestors: new Map(), reads: new Map(), fileSafety };
+  return { reads: new Map(), fileSafety };
 }
 
 export type PortableNavigationPathKind = "directory" | "missing" | "other";
@@ -380,13 +378,7 @@ async function readPortableAssetFileAnchored(
     // Linux without anchored traversal still fails closed below; only other platforms may
     // fall back to by-path reads, and only when the caller permits it.
     if (usesPortableFileReads(options.fileSafety ?? session.fileSafety)) {
-      return readPortableAssetFileByPath(
-        options,
-        session,
-        maxBytes,
-        afterDirectoryOpened,
-        afterFileRead,
-      );
+      return readPortableAssetFileByPath(options, maxBytes, afterDirectoryOpened, afterFileRead);
     }
     // Refuse before looking for the file: a missing file must not hide that no read can
     // ever succeed here (portable reads report missing files themselves).
@@ -506,8 +498,15 @@ async function readPortableAssetFileAnchored(
         });
       }
     }
+    // The path must still select the directory that was read.
+    const finalRoot = await canonicalRootIdentity(resolve(options.root));
+    if (finalRoot.canonicalRoot !== canonicalRoot || finalRoot.rootIdentity !== rootIdentity) {
+      return fail({
+        message: "Resource root changed while the file was read",
+        reason: "changed-during-read",
+      });
+    }
     const attributeFailure = await gitAttributesFailure(
-      session,
       canonicalRoot,
       components,
       directoryHandles.map((directory) => () => openAnchoredAttributes(directory)),
@@ -554,7 +553,6 @@ const PORTABLE_READ_FLAGS =
  */
 async function readPortableAssetFileByPath(
   options: ReadPortableAssetFileOptions,
-  session: PortableReadSession,
   maxBytes: number,
   afterDirectoryInspected?: (components: readonly string[]) => void | Promise<void>,
   afterFileRead?: () => void | Promise<void>,
@@ -678,7 +676,6 @@ async function readPortableAssetFileByPath(
       }
     }
     const attributeFailure = await gitAttributesFailure(
-      session,
       canonicalRoot,
       components,
       directories.map(
@@ -722,12 +719,17 @@ async function openPortableEntry(path: string): Promise<FileHandle> {
     throw Object.assign(new Error("Entry is not a regular file"), { code: "EFTYPE" });
   }
   const handle = await open(path, PORTABLE_READ_FLAGS);
-  const opened = await handle.stat({ bigint: true });
-  if (opened.dev !== entry.dev || opened.ino !== entry.ino) {
+  try {
+    const opened = await handle.stat({ bigint: true });
+    if (opened.dev !== entry.dev || opened.ino !== entry.ino)
+      throw Object.assign(new Error("Entry changed between inspection and open"), {
+        code: "ESTALE",
+      });
+    return handle;
+  } catch (error) {
     await handle.close().catch(() => undefined);
-    throw Object.assign(new Error("Entry changed before it was opened"), { code: "ESTALE" });
+    throw error;
   }
-  return handle;
 }
 
 /** Portable counterpart of {@link anchoredGitBoundaryFingerprint}, inspected without following links. */
@@ -774,18 +776,22 @@ function missingFile(path: string): TopikAssetDiagnostic {
 
 /**
  * The rules above the root that apply to it, from the top of the repository down. Empty when the
- * root is itself the top or is in no repository. Collected for every read, because the files can
- * change while a session is open; unchanged ones are not read again.
+ * root is itself the top or is in no repository. Read again for every file, because they can
+ * change while a session is open.
  */
 async function ancestorAttributeFrames(
-  session: PortableReadSession,
   canonicalRoot: string,
   path: string,
 ): Promise<GitAttributeFrame[]> {
   if (isIsolatedRoot(canonicalRoot)) return [];
   const directories: string[] = [];
+  const { dev } = await stat(canonicalRoot);
   for (let current = canonicalRoot; ; current = dirname(current)) {
-    if (current !== canonicalRoot) directories.push(current);
+    if (current !== canonicalRoot) {
+      // Git does not look for a repository on another filesystem.
+      if ((await stat(current)).dev !== dev) return [];
+      directories.push(current);
+    }
     if (await isGitRepositoryEntry(join(current, ".git"))) break;
     if (dirname(current) === current) return [];
   }
@@ -793,11 +799,7 @@ async function ancestorAttributeFrames(
     directories.reverse().map(async (directory, index) => {
       const prefix = relative(directory, canonicalRoot).split(sep).join("/");
       return {
-        rules: await ancestorAttributeRules(
-          session,
-          join(directory, ".gitattributes"),
-          index === 0,
-        ),
+        rules: await ancestorAttributeRules(join(directory, ".gitattributes"), index === 0),
         // macOS can report a decomposed name where Git and the attribute file use the composed one.
         path: `${process.platform === "darwin" ? prefix.normalize("NFC") : prefix}/${path}`,
       };
@@ -809,7 +811,8 @@ async function ancestorAttributeFrames(
  * Whether Git would take this `.git` entry for a repository: a directory with a valid `HEAD`,
  * `objects` and `refs`, or the file of a linked worktree or submodule. Git walks past any other
  * directory. The repository a file names is not followed: where Git would fail on a broken link,
- * the directory still counts as the checkout it says it is.
+ * the directory still counts as the checkout it says it is. An entry that is there but fails to
+ * be read counts too, so that an I/O error cannot hide the attributes above the root.
  */
 async function isGitRepositoryEntry(path: string): Promise<boolean> {
   try {
@@ -819,7 +822,7 @@ async function isGitRepositoryEntry(path: string): Promise<boolean> {
     const head = join(path, "HEAD");
     // The Git directory of a linked worktree names the one that holds its objects and refs.
     const common = await readFileStart(join(path, "commondir")).catch(() => "");
-    const shared = resolve(path, common.replace(/[\r\n]+$/u, ""));
+    const shared = resolve(await realpath(path), common.replace(/[\r\n]+$/u, ""));
     const [headEntry, objects, refs] = await Promise.all([
       lstat(head),
       stat(join(shared, "objects")),
@@ -827,9 +830,12 @@ async function isGitRepositoryEntry(path: string): Promise<boolean> {
     ]);
     if (!objects.isDirectory() || !refs.isDirectory()) return false;
     if (headEntry.isSymbolicLink()) return (await readlink(head)).startsWith("refs/");
-    return /^(?:ref:\s*refs\/|[0-9a-fA-F]{40})/u.test(await readFileStart(head));
-  } catch {
-    return false;
+    // Git reads this much of the file and knows only these blanks.
+    const start = (await readFileStart(head)).slice(0, 255);
+    return /^(?:ref:[ \t\r\n]*refs\/|[0-9a-fA-F]{40})/u.test(start);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code ?? "";
+    return !["ENOENT", "ENOTDIR", "ELOOP", "EACCES", "EPERM"].includes(code);
   }
 }
 
@@ -850,21 +856,15 @@ async function readFileStart(path: string): Promise<string> {
  * Git also ignores links and unreadable files.
  */
 async function ancestorAttributeRules(
-  session: PortableReadSession,
   path: string,
   top: boolean,
 ): Promise<readonly GitAttributeRule[]> {
   let handle: FileHandle | undefined;
   try {
-    const stamp = `${top}:${statStamp(await lstat(path, { bigint: true }))}`;
-    const known = session.ancestors.get(path);
-    if (known?.stamp === stamp) return known.rules;
     handle = await openPortableEntry(path);
     const { size } = await handle.stat({ bigint: true });
     if (size > GIT_ATTRIBUTES_MAX_BYTES) return [];
-    const rules = parseGitAttributes(await readInspectedFile(handle, size), top);
-    session.ancestors.set(path, { stamp, rules });
-    return rules;
+    return parseGitAttributes(await readInspectedFile(handle, size), top);
   } catch {
     return [];
   } finally {
@@ -1019,12 +1019,11 @@ function isIneffectiveGitAttribute(value: string | undefined): boolean {
  * it on the way to the file.
  */
 async function gitAttributesFailure(
-  session: PortableReadSession,
   canonicalRoot: string,
   components: readonly string[],
   attributeFiles: readonly (() => Promise<FileHandle>)[],
 ): Promise<PortableReadFailure | undefined> {
-  const frames = await ancestorAttributeFrames(session, canonicalRoot, components.join("/"));
+  const frames = await ancestorAttributeFrames(canonicalRoot, components.join("/"));
   const isTop = frames.length === 0;
   for (const [index, openAttributes] of attributeFiles.entries()) {
     const file = await readGitAttributes(openAttributes, isTop && index === 0);

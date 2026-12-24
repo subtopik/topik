@@ -537,7 +537,13 @@ describe("descriptor-anchored filesystem reads", () => {
       expect(await read()).toBe(false);
       await mkdir(join(marker, "objects"));
       await mkdir(join(marker, "refs"));
-      for (const head of ["", "REF: refs/heads/main\n", "ref: elsewhere\n"]) {
+      for (const head of [
+        "",
+        "REF: refs/heads/main\n",
+        "ref: elsewhere\n",
+        "ref:\u00a0refs/heads/main\n",
+        `ref:${" ".repeat(251)}refs/heads/main\n`,
+      ]) {
         await writeFile(join(marker, "HEAD"), head);
         expect(await read()).toBe(false);
       }
@@ -548,6 +554,14 @@ describe("descriptor-anchored filesystem reads", () => {
       await rm(join(marker, "refs"), { recursive: true });
       expect(await read()).toBe(false);
       await writeFile(join(marker, "commondir"), "../../.git\n");
+      expect(await read()).toBe(true);
+      // The shared directory is relative to the real one, not to a link to it.
+      const linked = join(repository, "deep", "er", "git");
+      await mkdir(linked, { recursive: true });
+      await writeFile(join(linked, "HEAD"), "ref: refs/heads/main\n");
+      await writeFile(join(linked, "commondir"), "../../../.git\n");
+      await rm(marker, { recursive: true });
+      await symlink(linked, marker, "junction");
       expect(await read()).toBe(true);
       // A linked worktree or a submodule is a checkout of its own.
       await rm(marker, { recursive: true });
@@ -695,6 +709,26 @@ describe("descriptor-anchored filesystem reads", () => {
       });
     },
   );
+
+  test("rejects a project directory replaced after the bytes are read", async () => {
+    const parent = await mkdtemp(join(tmpdir(), "topik-root-race-"));
+    roots.push(parent);
+    const root = join(parent, "project");
+    for (const directory of [root, join(parent, "next")]) {
+      await mkdir(directory);
+      await writeFile(join(directory, "hero.png"), PNG_BYTES);
+    }
+    // Windows does not rename a directory that holds an open file.
+    if (process.platform === "win32") return;
+    const result = await readPortableAssetFileWithReadHookForTest(
+      { root, path: "hero.png" },
+      async () => {
+        await rename(root, join(parent, "previous"));
+        await rename(join(parent, "next"), root);
+      },
+    );
+    expect(result.ok).toBe(false);
+  });
 
   test.skipIf(process.platform !== "linux")(
     "rejects a filter introduced while the directories are opened",

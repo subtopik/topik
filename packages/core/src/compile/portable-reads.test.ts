@@ -9,6 +9,7 @@ import { compileWiki } from "./wiki";
 import { CompileError } from "./shared";
 
 // The compiler must never start a process: a repository's own configuration could choose it.
+// This sees every import of the module, but not a `require` inside a dependency.
 const processes = vi.hoisted(() => ({ started: [] as string[] }));
 vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:child_process")>();
@@ -112,16 +113,19 @@ describe("projects in a Git checkout", () => {
     const repository = await temporaryDirectory("topik-git-session-");
     await initRepository(repository);
     const root = join(repository, "docs");
-    await collectionProject(root, 3);
+    await collectionProject(root, 4);
     const attributes = join(repository, ".gitattributes");
     const session = createPortableReadSession();
     const read = async (path: string) =>
       (await readPortableAssetFileInSession(session, { root, path })).ok;
     expect(await read("page-0.md")).toBe(true);
+    await writeFile(attributes, "*.md merge=ours\n");
+    expect(await read("page-1.md")).toBe(true);
+    // The same size, so only the content tells the two apart where timestamps are coarse.
     await writeFile(attributes, "*.md filter=lfs\n");
-    expect(await read("page-1.md")).toBe(false);
+    expect(await read("page-2.md")).toBe(false);
     await rm(attributes);
-    expect(await read("page-2.md")).toBe(true);
+    expect(await read("page-3.md")).toBe(true);
   });
 
   test("look for optional files whose names attributes filter", async () => {

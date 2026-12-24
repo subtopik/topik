@@ -57,7 +57,8 @@ export function topik(options: TopikOptions): AstroIntegration {
         // Setting the path keeps `?` and `#` in it instead of starting a query or fragment.
         const normalized = new URL("http://x");
         normalized.pathname = `/${trimmedBase}/`;
-        base = trimmedBase ? normalized.pathname : "/";
+        // Dot segments can leave a leading `//`, which a browser would read as another host.
+        base = trimmedBase ? normalized.pathname.replace(/^\/+/u, "/") : "/";
         setTopikAssetBase(loaders, base);
         if (command === "build") {
           if (usesPortableFileReads()) logger.warn(PORTABLE_PUBLICATION_NOTICE);

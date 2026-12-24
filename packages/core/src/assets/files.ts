@@ -572,11 +572,7 @@ async function readPortableAssetFileAnchored(
     if (repository.kind === "worktree" && worktreePath !== undefined) {
       // Attributes are proven after the bytes were read from an identity-stable file, so
       // the result describes those bytes; a filter added later is a later change.
-      const attributeFailure = await effectiveGitAttributeFailure(
-        repository.worktree,
-        worktreePath,
-        git,
-      );
+      const attributeFailure = await effectiveGitAttributeFailure(repository, worktreePath, git);
       if (attributeFailure !== undefined) return fail(attributeFailure);
     }
     const repositoryFailure = await verifyRepositoryEvidence(
@@ -790,11 +786,7 @@ async function readPortableAssetFileByPath(
       }
     }
     if (repository.kind === "worktree" && worktreePath !== undefined) {
-      const attributeFailure = await effectiveGitAttributeFailure(
-        repository.worktree,
-        worktreePath,
-        git,
-      );
+      const attributeFailure = await effectiveGitAttributeFailure(repository, worktreePath, git);
       if (attributeFailure !== undefined) return fail(attributeFailure);
     }
     const repositoryFailure = await verifyRepositoryEvidence(
@@ -907,6 +899,8 @@ type RepositoryEvidence =
       rootFromWorktree: string;
       indexPath: string;
       gitlinks: readonly string[];
+      /** Object IDs of the tracked `.gitattributes` files by worktree path. */
+      trackedAttributes: ReadonlyMap<string, string>;
       stamp: string;
     }
   | { ok: false; failure: PortableReadFailure };
@@ -1106,6 +1100,7 @@ async function computeRepositoryEvidence(
   const index = await runGit(git, ["-C", worktree, "ls-files", "--stage", "-z"], 64 * 1024 * 1024);
   if (!index.ok) return { ok: false, failure: index.failure };
   const gitlinks: string[] = [];
+  const trackedAttributes = new Map<string, string>();
   for (const entry of index.stdout.split("\0")) {
     if (entry.length === 0) continue;
     const separator = entry.indexOf("\t");
@@ -1115,8 +1110,11 @@ async function computeRepositoryEvidence(
         failure: { message: "Git index evidence is malformed", reason: "git-evidence-unavailable" },
       };
     }
-    const [mode] = entry.slice(0, separator).split(" ");
-    if (mode === "160000") gitlinks.push(entry.slice(separator + 1));
+    const [mode, objectId] = entry.slice(0, separator).split(" ");
+    const path = entry.slice(separator + 1);
+    if (mode === "160000") gitlinks.push(path);
+    if (path === ".gitattributes" || path.endsWith("/.gitattributes"))
+      trackedAttributes.set(path, objectId);
   }
   return {
     ok: true,
@@ -1127,6 +1125,7 @@ async function computeRepositoryEvidence(
     rootFromWorktree: rootFromWorktree === "" ? "" : rootFromWorktree.split(sep).join("/"),
     indexPath,
     gitlinks,
+    trackedAttributes,
     stamp,
   };
 }
@@ -1331,6 +1330,12 @@ function gitEnvironment(): NodeJS.ProcessEnv {
   environment.LC_ALL = "C";
   environment.GIT_TERMINAL_PROMPT = "0";
   environment.GIT_OPTIONAL_LOCKS = "0";
+  // Evidence is local. In a partial clone Git would otherwise fetch a missing object, which
+  // uses the network and runs transport commands from the repository's own configuration.
+  // Git before 2.45 does not know GIT_NO_LAZY_FETCH; an empty protocol list refuses every
+  // transport there, and unlike `protocol.allow` the repository cannot override it.
+  environment.GIT_NO_LAZY_FETCH = "1";
+  environment.GIT_ALLOW_PROTOCOL = "";
   return environment;
 }
 
@@ -1495,15 +1500,62 @@ async function anchoredGitBoundaryFingerprint(
   }
 }
 
-/** Evaluate the exact path with Git, including ancestor, info, and configured attributes. */
-async function effectiveGitAttributeFailure(
-  worktree: string,
+/**
+ * Git reads a tracked `.gitattributes` that is missing from the worktree from its index. When
+ * that object is missing too, as in a partial clone, `check-attr` succeeds and reports the
+ * attributes as unspecified, so prove first that Git can read every file that applies.
+ */
+async function missingGitAttributesFailure(
+  repository: Extract<RepositoryEvidence, { kind: "worktree" }>,
   worktreePath: string,
   git: string | undefined,
 ): Promise<PortableReadFailure | undefined> {
+  if (repository.trackedAttributes.size === 0) return undefined;
+  const directories = worktreePath.split("/").slice(0, -1);
+  for (let depth = 0; depth <= directories.length; depth++) {
+    const path = [...directories.slice(0, depth), ".gitattributes"].join("/");
+    const objectId = repository.trackedAttributes.get(path);
+    if (objectId === undefined) continue;
+    const present = await lstat(join(repository.worktree, path)).then(
+      (stats) => stats.isFile(),
+      () => false,
+    );
+    if (present) continue;
+    const object = await runGit(
+      git,
+      ["-C", repository.worktree, "cat-file", "-e", objectId],
+      64 * 1024,
+    );
+    if (!object.ok) {
+      return {
+        message: "A tracked .gitattributes file is missing from the worktree and the repository",
+        reason: "git-evidence-unavailable",
+      };
+    }
+  }
+  return undefined;
+}
+
+/** Evaluate the exact path with Git, including ancestor, info, and configured attributes. */
+async function effectiveGitAttributeFailure(
+  repository: Extract<RepositoryEvidence, { kind: "worktree" }>,
+  worktreePath: string,
+  git: string | undefined,
+): Promise<PortableReadFailure | undefined> {
+  const missing = await missingGitAttributesFailure(repository, worktreePath, git);
+  if (missing !== undefined) return missing;
   const result = await runGit(
     git,
-    ["-C", worktree, "check-attr", "-z", "filter", "working-tree-encoding", "--", worktreePath],
+    [
+      "-C",
+      repository.worktree,
+      "check-attr",
+      "-z",
+      "filter",
+      "working-tree-encoding",
+      "--",
+      worktreePath,
+    ],
     64 * 1024,
   );
   if (!result.ok) {

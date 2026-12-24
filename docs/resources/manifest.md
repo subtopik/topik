@@ -153,6 +153,7 @@ The repository:
 - Git must accept the repository. A checkout owned by another user, common in containers and CI, fails with `git-repository-untrusted` until you compile as its owner or add it to Git's `safe.directory` setting.
 - An ancestor `.git` directory that Git does not recognize as a repository is ignored, as Git ignores it.
 - The repository's `core.fsmonitor` setting is turned off for these checks, so its configuration cannot run a command while the compiler reads the index.
+- Git never fetches during these checks, so compiling a partial clone uses no network and runs no transport command from the repository's configuration. If a tracked `.gitattributes` file that applies to a file is missing from both the worktree and the local object store, the read fails with `git-evidence-unavailable`; restore it, for example with `git checkout -- .gitattributes`.
 
 The files:
 

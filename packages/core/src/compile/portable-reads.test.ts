@@ -16,7 +16,11 @@ import { PublicCompileError } from "./public-errors";
 import { CompileError } from "./shared";
 
 // Count every Git process the compiler starts; the real command still runs.
-const spawned = vi.hoisted(() => ({ commands: [] as string[], executables: [] as string[] }));
+const spawned = vi.hoisted(() => ({
+  commands: [] as string[],
+  executables: [] as string[],
+  environments: [] as NodeJS.ProcessEnv[],
+}));
 vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:child_process")>();
   return {
@@ -25,6 +29,7 @@ vi.mock("node:child_process", async (importOriginal) => {
       const commandArgs = Array.isArray(args[1]) ? (args[1] as string[]) : [];
       spawned.commands.push(commandArgs[4] ?? String(args[0]));
       spawned.executables.push(String(args[0]));
+      spawned.environments.push((args[2] as { env?: NodeJS.ProcessEnv }).env ?? {});
       return (actual.execFile as (...values: unknown[]) => unknown)(...args);
     }) as typeof actual.execFile,
   };
@@ -44,6 +49,7 @@ const savedEnvironment = { ...process.env };
 afterEach(async () => {
   spawned.commands.length = 0;
   spawned.executables.length = 0;
+  spawned.environments.length = 0;
   for (const name of Object.keys(process.env))
     if (!(name in savedEnvironment)) delete process.env[name];
   Object.assign(process.env, savedEnvironment);
@@ -104,6 +110,68 @@ describe("Git repository evidence", () => {
       await run({ dir });
       expect(existsSync(marker)).toBe(false);
     }
+  });
+
+  /** Track a `.gitattributes`, then remove it from the worktree and, optionally, from Git. */
+  async function removeAttributes(dir: string, options: { object: boolean }): Promise<void> {
+    await writeFile(join(dir, ".gitattributes"), "*.psd filter=lfs\n");
+    git(dir, "add", "-A");
+    const id = execFileSync(GIT, ["-C", dir, "rev-parse", ":.gitattributes"], {
+      encoding: "utf8",
+    }).trim();
+    await rm(join(dir, ".gitattributes"));
+    if (options.object) await rm(join(dir, ".git", "objects", id.slice(0, 2), id.slice(2)));
+  }
+
+  gitTest.each(["upload-pack", "ssh", "ext"] as const)(
+    "never fetches a missing object through the %s command a partial clone configures",
+    async (transport) => {
+      for (const run of [compile, lint]) {
+        const dir = await temporaryDirectory("topik-git-lazy-fetch-");
+        await collectionProject(dir, 1);
+        git(dir, "init", "-q");
+        await removeAttributes(dir, { object: true });
+        const marker = join(dir, ".git", "transport-ran");
+        const script = join(dir, ".git", "transport.sh");
+        await writeFile(script, `#!/bin/sh\ntouch '${marker}'\nexit 1\n`);
+        await chmod(script, 0o755);
+        const url = { "upload-pack": dir, ssh: "ssh://host.invalid/x", ext: `ext::${script}` };
+        git(dir, "config", "core.repositoryFormatVersion", "1");
+        git(dir, "config", "extensions.partialClone", "origin");
+        git(dir, "config", "remote.origin.promisor", "true");
+        git(dir, "config", "remote.origin.url", url[transport]);
+        git(dir, "config", "remote.origin.uploadpack", `${script} #`);
+        git(dir, "config", "core.sshCommand", `${script} #`);
+        for (const protocol of ["file", "ssh", "ext"])
+          git(dir, "config", `protocol.${protocol}.allow`, "always");
+
+        const outcome = await run({ dir }).catch((error: unknown) => error);
+        expect(existsSync(marker)).toBe(false);
+        expect(outcome).toMatchObject({ reason: "git-evidence-unavailable" });
+      }
+    },
+  );
+
+  gitTest("blocks fetches with and without support for GIT_NO_LAZY_FETCH", async () => {
+    const dir = await temporaryDirectory("topik-git-transport-env-");
+    await collectionProject(dir, 1);
+    git(dir, "init", "-q");
+    process.env.GIT_NO_LAZY_FETCH = "0";
+    process.env.GIT_ALLOW_PROTOCOL = "file:ssh:ext";
+    await compile({ dir });
+    expect(spawned.environments.length).toBeGreaterThan(0);
+    for (const environment of spawned.environments)
+      expect(environment).toMatchObject({ GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "" });
+  });
+
+  gitTest("reads attributes missing from the worktree only when Git still has them", async () => {
+    const dir = await temporaryDirectory("topik-git-missing-attributes-");
+    await collectionProject(dir, 1);
+    git(dir, "init", "-q");
+    await removeAttributes(dir, { object: false });
+    await expect(compile({ dir })).resolves.toMatchObject({ diagnostics: [] });
+    await removeAttributes(dir, { object: true });
+    await expect(compile({ dir })).rejects.toMatchObject({ reason: "git-evidence-unavailable" });
   });
 
   gitTest("ignores an inherited GIT_DIR meant for another repository", async () => {

@@ -117,7 +117,7 @@ describe("Astro production Asset delivery", () => {
     );
     expect(urls).toHaveLength(4);
     for (const url of new Set(urls)) {
-      // A raw spelling, as a hand-written link would use, reaches the same payload.
+      // Request encodes its URL, so the raw spelling is the same request as the emitted one.
       for (const spelling of [url, decodeURI(url)]) {
         const response = await serverModule.fetch(new Request(`http://example.test${spelling}`));
         expect(response.status).toBe(200);

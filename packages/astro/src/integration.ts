@@ -51,9 +51,13 @@ export function topik(options: TopikOptions): AstroIntegration {
         logger,
         updateConfig,
       }) => {
-        const trimmedBase = (config.base ?? "/").replace(/^\/+|\/+$/gu, "");
+        // The URL parser reads a backslash as a slash, so both are trimmed from the edges.
+        const trimmedBase = (config.base ?? "/").replace(/^[\\/]+|[\\/]+$/gu, "");
         // Request paths arrive percent-encoded, so compare and emit the base in the same form.
-        base = trimmedBase ? new URL(`/${trimmedBase}/`, "http://x").pathname : "/";
+        // Setting the path keeps `?` and `#` in it instead of starting a query or fragment.
+        const normalized = new URL("http://x");
+        normalized.pathname = `/${trimmedBase}/`;
+        base = trimmedBase ? normalized.pathname : "/";
         setTopikAssetBase(loaders, base);
         if (command === "build") {
           if (usesPortableFileReads()) logger.warn(PORTABLE_PUBLICATION_NOTICE);

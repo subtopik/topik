@@ -103,6 +103,31 @@ describe("Astro production Asset delivery", () => {
     15_000,
   );
 
+  test("a non-ASCII deployment base serves assets from a real server build", async () => {
+    const root = await createFixture({ server: true, base: "/döcs" });
+    roots.push(root);
+    await buildFixture(root);
+    const serverModule = (await import(
+      `${pathToFileURL(join(root, "dist/server/entry.mjs")).href}?non-ascii=${Date.now()}`
+    )) as { fetch: (request: Request) => Promise<Response> };
+    const page = await serverModule.fetch(new Request("http://example.test/döcs/"));
+    expect(page.status).toBe(200);
+    const urls = [...(await page.text()).matchAll(/href="([^"]+\/blobs\/[0-9a-f]{64})"/gu)].map(
+      (match) => match[1],
+    );
+    expect(urls).toHaveLength(4);
+    for (const url of new Set(urls)) {
+      // A raw spelling, as a hand-written link would use, reaches the same payload.
+      for (const spelling of [url, decodeURI(url)]) {
+        const response = await serverModule.fetch(new Request(`http://example.test${spelling}`));
+        expect(response.status).toBe(200);
+        const bytes = Buffer.from(await response.arrayBuffer());
+        expect(bytes.equals(PNG_BYTES) || bytes.equals(PDF_BYTES)).toBe(true);
+      }
+      expect(url).toMatch(/^\/d%C3%B6cs\/blobs\//u);
+    }
+  }, 15_000);
+
   test("a replacement build removes payloads that are no longer compiler-referenced", async () => {
     const root = await createFixture();
     await buildFixture(root);

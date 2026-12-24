@@ -634,6 +634,9 @@ describe("topik integration", () => {
     ["/", "/"],
     ["", "/"],
     ["///", "/"],
+    ["/döcs", "/d%C3%B6cs/"],
+    ["/d%C3%B6cs", "/d%C3%B6cs/"],
+    ["/my docs/", "/my%20docs/"],
   ])(
     "normalizes config.base %j to %j for asset URLs and dev middleware",
     async (rawBase, normalizedBase) => {

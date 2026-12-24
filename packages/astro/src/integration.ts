@@ -52,7 +52,8 @@ export function topik(options: TopikOptions): AstroIntegration {
         updateConfig,
       }) => {
         const trimmedBase = (config.base ?? "/").replace(/^\/+|\/+$/gu, "");
-        base = trimmedBase ? `/${trimmedBase}/` : "/";
+        // Request paths arrive percent-encoded, so compare and emit the base in the same form.
+        base = trimmedBase ? new URL(`/${trimmedBase}/`, "http://x").pathname : "/";
         setTopikAssetBase(loaders, base);
         if (command === "build") {
           if (usesPortableFileReads()) logger.warn(PORTABLE_PUBLICATION_NOTICE);

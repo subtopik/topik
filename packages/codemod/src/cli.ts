@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { resolve } from "node:path";
-import { boolean, command, positional, run } from "@drizzle-team/brocli";
+import { boolean, command, positional, run, type BroCliEvent } from "@drizzle-team/brocli";
 import { version } from "../package.json";
 import { migrationInputProblem, runMintlify, type RunSummary } from "./runner";
 import { terminalLine, terminalLines } from "./terminal-text";
@@ -118,8 +118,35 @@ const mintlify = command({
   },
 });
 
+/**
+ * brocli prints rejected arguments itself, and a shell pattern can turn file names into arguments.
+ * Escape them in the event, then let brocli print its own message.
+ */
+function escapeArguments(event: BroCliEvent): boolean {
+  if (event.type !== "error") return false;
+  if (event.violation === "unknown_error") {
+    printErrorLine(event.error instanceof Error ? event.error.message : String(event.error));
+    return true;
+  }
+  if (event.violation === "unrecognized_args_error") {
+    const [first, ...rest] = event.unrecognized;
+    event.unrecognized = [terminalLine(first), ...rest.map(terminalLine)];
+  } else if ("offender" in event) {
+    if (typeof event.offender === "string") event.offender = terminalLine(event.offender);
+    else {
+      const { namePart, dataPart } = event.offender;
+      event.offender = {
+        namePart: namePart === undefined ? undefined : terminalLine(namePart),
+        dataPart: dataPart === undefined ? undefined : terminalLine(dataPart),
+      };
+    }
+  }
+  return false;
+}
+
 await run([mintlify], {
   name: "topik-codemod",
   description: "Codemods for migrating content to Topik",
   version,
+  theme: escapeArguments,
 });

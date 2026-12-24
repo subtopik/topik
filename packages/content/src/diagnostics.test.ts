@@ -165,6 +165,8 @@ describe("diagnostic file sanitization", () => {
     "/SENSITIVE?DIRECTORY/lesson.md",
     "/Users/me/SENSITIVE#DIRECTORY/a?b.md",
     "file:///Users/me/SENSITIVE#DIRECTORY/lesson.md",
+    "//server/share/SENSITIVE#DIRECTORY/lesson.md",
+    "///tmp/SENSITIVE?DIRECTORY/lesson.md",
   ])("does not show part of a directory name as the file: %s", (file) => {
     expect(sanitizeTopikDiagnosticFile(file)).toBe("content");
   });

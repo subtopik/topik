@@ -303,4 +303,17 @@ describe.skipIf(!existsSync(builtCli) && !inCI)("built topik-codemod binary", ()
     const { stdout } = await execFileAsync(process.execPath, [builtCli, flag]);
     expect(stdout).toBe(`${packageJson.version}\n`);
   });
+
+  test.each([
+    [["mintlify", "first.md", "b\u001b[31m\u202e.md"], String.raw`b\u001b[31m\u202e.md`],
+    [["c\u001b[31m"], String.raw`c\u001b[31m`],
+  ])("escapes the rejected arguments %j", async (args, escaped) => {
+    const failure = await execFileAsync(process.execPath, [builtCli, ...args]).then(
+      () => undefined,
+      (error: { stdout: string; stderr: string }) => error,
+    );
+    const printed = `${failure?.stdout}${failure?.stderr}`;
+    expect(printed).toContain(escaped);
+    expect(printed.replaceAll("\n", "")).not.toMatch(/[\p{Cc}\p{Bidi_Control}]/u);
+  });
 });

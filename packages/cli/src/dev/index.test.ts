@@ -894,28 +894,33 @@ describe("dev command", () => {
     expect(JSON.stringify(state)).not.toContain(dir);
   });
 
-  test("tells the user to restart when watching the source files fails", async () => {
-    const errors: string[] = [];
-    await start();
-    vi.spyOn(console, "error").mockImplementation((...values) => {
-      errors.push(values.map(String).join(" "));
-    });
-    vi.spyOn(fs, "watch").mockImplementation(() => {
-      throw Object.assign(new Error(`ENOSPC: no space left, watch '${dir}'`), { code: "ENOSPC" });
-    });
-    syncBuiltinESMExports();
-    try {
-      // Watching a new directory needs another filesystem watch, which now fails.
-      await mkdir(join(dir, "chapter"));
-      await vi.waitFor(() => expect(errors).not.toEqual([]), { timeout: 10_000 });
-    } finally {
-      vi.mocked(fs.watch).mockRestore();
+  // Only Linux needs a new filesystem watch for each directory, so only there does a
+  // failing `fs.watch` reach the running watcher. The reporting itself is platform-neutral.
+  test.runIf(process.platform === "linux")(
+    "tells the user to restart when watching the source files fails",
+    async () => {
+      const errors: string[] = [];
+      await start();
+      vi.spyOn(console, "error").mockImplementation((...values) => {
+        errors.push(values.map(String).join(" "));
+      });
+      vi.spyOn(fs, "watch").mockImplementation(() => {
+        throw Object.assign(new Error(`ENOSPC: no space left, watch '${dir}'`), { code: "ENOSPC" });
+      });
       syncBuiltinESMExports();
-    }
+      try {
+        // Watching a new directory needs another filesystem watch, which now fails.
+        await mkdir(join(dir, "chapter"));
+        await vi.waitFor(() => expect(errors).not.toEqual([]), { timeout: 10_000 });
+      } finally {
+        vi.mocked(fs.watch).mockRestore();
+        syncBuiltinESMExports();
+      }
 
-    expect(runningServer!.watcher.state.diagnostics).toMatchObject([{ id: "watch-failed" }]);
-    expect(errors).toEqual(["Source watching failed. Restart the preview to resume updates."]);
-  });
+      expect(runningServer!.watcher.state.diagnostics).toMatchObject([{ id: "watch-failed" }]);
+      expect(errors).toEqual(["Source watching failed. Restart the preview to resume updates."]);
+    },
+  );
 
   test("applies the --links policy to preview compilations and prints their warnings", async () => {
     await writeFile(join(dir, "intro.md"), "# Intro\n\n[Missing](#missing)\n");

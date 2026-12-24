@@ -96,7 +96,11 @@ export function headingIdFromMarkdown(): ReaderExtension {
           heading.children.pop();
           const preceding = heading.children.at(-1);
           if (preceding?.type === "text") {
-            preceding.value = preceding.value.replace(/[ \t]+$/, "");
+            // A regular expression would rescan every run of spaces inside the heading.
+            const { value } = preceding;
+            let end = value.length;
+            while (end > 0 && (value[end - 1] === " " || value[end - 1] === "\t")) end--;
+            preceding.value = value.slice(0, end);
             if (!preceding.value) heading.children.pop();
           }
         }

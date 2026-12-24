@@ -197,7 +197,14 @@ describe("content resource boundaries", () => {
       "| Pattern | Meaning |\n| --- | --- |\n" + "| ]( | Separator |\n".repeat(4_000),
     ],
     ["unclosed titles in table cells", "| Pattern |\n| --- |\n" + "| [a](b (c |\n".repeat(4_000)],
-    ["thematic breaks in CRLF list items", "- Item\r\n  * * *\r\n".repeat(4_200)],
+    [
+      "a listing right after dense text with an unclosed instruction",
+      "*field* ".repeat(1_000) + "List<? extends N>\n~~~yaml\n" + "- a\n".repeat(8_000) + "~~~\n",
+    ],
+    [
+      "a listing right after dense text with a comparison",
+      "*field* ".repeat(1_000) + "x < y, it's > z\n~~~yaml\n" + "- a\n".repeat(8_000) + "~~~\n",
+    ],
     ["links with parenthesized titles", "[a](b (a title)) ".repeat(4_000)],
   ])("admits %s in linear time", (_label, source) => {
     const started = performance.now();
@@ -205,6 +212,18 @@ describe("content resource boundaries", () => {
     expect(result.ok ? [] : result.diagnostics).toEqual([]);
     expect(performance.now() - started).toBeLessThan(5_000);
   });
+
+  test.each(["> [x](a b  \n> next", "- [x](a b  \n  next"])(
+    "keeps source positions after a failed scan in %j",
+    (source) => {
+      const result = parseDocument(source);
+      if (!result.ok) throw new Error("Expected a valid document");
+      const block = (result.document.children[0] as unknown as { children: any[] }).children[0];
+      const paragraph = block.type === "listItem" ? block.children[0] : block;
+      const hardBreak = paragraph.children.find((node: any) => node.type === "break");
+      expect(hardBreak.position.end).toMatchObject({ line: 2, column: 1 });
+    },
+  );
 
   test("still charges containers after fenced code", () => {
     // Few enough items to stay below the tree node limit, which has the same ID.

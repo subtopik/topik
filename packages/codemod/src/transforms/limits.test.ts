@@ -39,6 +39,13 @@ describe("codemod parser admission", () => {
     });
   });
 
+  test("reads thematic breaks in CRLF list items as breaks, not nested lists", () => {
+    const source = "<Note>List</Note>\n\n" + "- Item\n  * * *\n".repeat(4_200);
+    const result = transformMintlify(source.replaceAll("\n", "\r\n"));
+    expect(result.warnings).toEqual([]);
+    expect(result.changed).toBe(true);
+  });
+
   test.each([
     ["fenced code", `~~~mdx\n${unmatchedCode.repeat(20)}\n<Note>literal</Note>\n~~~`],
     ["inline code", "`" + "*_[]!~ ".repeat(20_000) + "`"],

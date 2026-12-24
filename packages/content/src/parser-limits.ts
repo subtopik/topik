@@ -1,4 +1,4 @@
-import type { Code, Extension, State, TokenizeContext, Tokenizer } from "micromark-util-types";
+import type { Code, Extension, Point, TokenizeContext, Tokenizer } from "micromark-util-types";
 import { CONTENT_LIMITS, ContentLimitError } from "./limits.js";
 
 /** Events a construct starting at a guarded break can add on its own line. */
@@ -181,6 +181,8 @@ interface TextState {
   from: number;
   to: number;
   charged: number;
+  /** The latest construct that scans for a closer, charged once its scan is over. */
+  scan?: { from: Point; length: number };
 }
 
 const whitespace = (code: Code) =>
@@ -192,6 +194,18 @@ const alphanumeric = (code: number) =>
 function tokenizerOf(context: TokenizeContext): TokenizeContext {
   while (!Object.hasOwn(context, "sliceStream")) context = Object.getPrototypeOf(context);
   return context;
+}
+
+/** Characters the tokenizer holds from `from` on, up to `limit`. */
+function loadedLength(context: TokenizeContext, from: Point, limit: number): number {
+  let length = 0;
+  // Every chunk holds at least one character, so this many chunks are enough.
+  const end = { ...from, _index: from._index + limit + 1, _bufferIndex: -1 };
+  for (const chunk of context.sliceStream({ start: from, end })) {
+    length += typeof chunk === "string" ? chunk.length : 1;
+    if (length >= limit) return limit;
+  }
+  return length;
 }
 
 /** Index of the first value at or after `offset`, so arrays double as cursors. */
@@ -215,26 +229,35 @@ function htmlCloser(source: string, offset: number): string | undefined {
 }
 
 /**
- * End of an inline HTML tag at `offset`, whose quoted values may hold `>`. Outside a value a `<`
- * ends the attempt, so at most three attempts read the same character and none is charged.
+ * End of an inline HTML tag at `offset`, whose quoted values may hold `>`; `offset` when there is
+ * none. Outside a value a `<` ends the attempt, so at most three attempts read the same
+ * character and none is charged.
  */
 function tagEnd(source: string, offset: number, limit: number): number {
+  if (!/^<\/?[A-Za-z]/.test(source.slice(offset, offset + 3))) return offset;
   let quote = 0;
+  /** Whether the last character other than whitespace is the `=` before a value. */
+  let value = false;
   for (let index = offset + 1; index < limit; index++) {
     const code = source.charCodeAt(index);
     if (quote) {
       if (code === quote) quote = 0;
-    } else if (code === 34 || code === 39) quote = code;
-    else if (code === 60) return index;
+    } else if (code === 34 || code === 39) {
+      if (!value) return offset;
+      quote = code;
+      value = false;
+    } else if (code === 60) return offset;
     else if (code === 62) return index + 1;
+    else if (!whitespace(code)) value = code === 61;
   }
-  return limit;
+  return offset;
 }
 
 /** Source positions the guard consults, built once per document on first use. */
 function sourceIndex(source: string) {
   let lineEndings: number[] | undefined;
   let terminators: number[] | undefined;
+  const closers = new Map<string, number[]>();
   let codeRuns: Map<number, number[]> | undefined;
 
   function lines() {
@@ -266,6 +289,25 @@ function sourceIndex(source: string) {
     paragraphEnd(offset: number): number {
       lines();
       return terminators![lowerBound(terminators!, offset + 1)] ?? source.length;
+    },
+    /** End of the first `closer` at or after `offset`, if any; a `)` may be escaped. */
+    closerEnd(closer: string, offset: number): number | undefined {
+      let ends = closers.get(closer);
+      if (!ends) {
+        ends = [];
+        if (closer === ")") {
+          for (let index = 0; index < source.length; index++) {
+            const code = source.charCodeAt(index);
+            if (code === 92) index++;
+            else if (code === 41) ends.push(index + 1);
+          }
+        } else {
+          for (let at = source.indexOf(closer); at >= 0; at = source.indexOf(closer, at + 1))
+            ends.push(at + closer.length);
+        }
+        closers.set(closer, ends);
+      }
+      return ends[lowerBound(ends, offset + closer.length)];
     },
     /** A code span can only close at the next maximal backtick run of the same size. */
     codeSpanEnd(offset: number, size: number): number {
@@ -344,29 +386,7 @@ export function parserLimitSyntax(source: string): Extension {
         `Content exceeds the parser step limit of ${CONTENT_LIMITS.parserSteps}`,
       );
   };
-  const guard: Tokenizer = function (effects, _ok, nok) {
-    /**
-     * Read up to `closer` or the end of this text, charging each character, and then decline.
-     * micromark rewinds and lets the construct make the same scan. Only the tokenizer knows
-     * where the text ends: a list item or a table cell ends it without a blank line.
-     */
-    const scan = (closer: string, skip: number, escapes: boolean): State => {
-      let matched = 0;
-      let escaped = false;
-      const next: State = (code) => {
-        if (code === null || matched === closer.length) return nok(code);
-        spend(SCAN_WEIGHT);
-        if (skip > 0) skip--;
-        else if (escaped) escaped = false;
-        else if (escapes && code === 92) escaped = true;
-        else if (code === closer.charCodeAt(matched)) matched++;
-        // `--->` and `]]]>` still close: a repeated first character keeps the partial match.
-        else if (matched !== closer.length - 1 || code !== closer.charCodeAt(0)) matched = 0;
-        effects.consume(code);
-        return next;
-      };
-      return next;
-    };
+  const guard: Tokenizer = function (_effects, _ok, nok) {
     return (code) => {
       const offset = this.now().offset;
       const context = tokenizerOf(this);
@@ -386,6 +406,14 @@ export function parserLimitSyntax(source: string): Extension {
             charged: 0,
           }),
         );
+      // micromark has made the scan by now, and has loaded all the text it read: charge up to
+      // the closer or the end of that text. Reading ahead instead would shift positions. Each
+      // text leaves at most its last scan uncharged.
+      if (state.scan) {
+        const { from, length } = state.scan;
+        state.scan = undefined;
+        spend(SCAN_WEIGHT * loadedLength(context, from, length));
+      }
       const events = this.events;
       if (active !== state) {
         // The previous paragraph has been resolved and ends before this one
@@ -412,7 +440,6 @@ export function parserLimitSyntax(source: string): Extension {
       )
         state.merges++;
       let end = offset;
-      let scanning: State | undefined;
       if (code === 96) {
         // Code payloads remain opaque: only the attempt's scan is charged.
         let size = 1;
@@ -424,9 +451,11 @@ export function parserLimitSyntax(source: string): Extension {
         const closer = htmlCloser(source, offset);
         if (closer === undefined) end = tagEnd(source, offset, limit);
         else {
-          end = limit;
           // `<!-->` is a complete comment, so its closer may start right after `<!`.
-          scanning = scan(closer, 2, false);
+          const close = index.closerEnd(closer, offset + 2);
+          state.scan = { from: this.now(), length: (close ?? source.length) - offset };
+          // Without a closer the construct fails and adds nothing.
+          if (close !== undefined) end = Math.min(close, limit);
         }
       } else if (code === 93) {
         const starts = this._labelStarts;
@@ -453,7 +482,10 @@ export function parserLimitSyntax(source: string): Extension {
           // Resource titles may span lines up to the end of the paragraph. A quoted title ends at
           // the quote that opens the next one, but `(` does not end a parenthesized title.
           end = index.paragraphEnd(offset);
-          if (open >= 0) scanning = scan(")", 0, true);
+          if (open >= 0) {
+            const close = index.closerEnd(")", offset) ?? source.length;
+            state.scan = { from: this.now(), length: close - offset };
+          }
         } else end = offset + REFERENCE_EXTENT;
       } else if (code === 42 || code === 95 || code === 126) {
         const previous = this.previous;
@@ -477,10 +509,7 @@ export function parserLimitSyntax(source: string): Extension {
         spend(target - state.charged);
         state.charged = target;
       }
-      if (!scanning) return nok(code);
-      // Characters are consumed inside a token; declining discards it.
-      effects.enter("data");
-      return scanning(code);
+      return nok(code);
     };
   };
   const containerGuard: Tokenizer = function (_effects, _ok, nok) {

@@ -1,5 +1,5 @@
 import { constants, type BigIntStats } from "node:fs";
-import { lstat, open, readlink, realpath, stat } from "node:fs/promises";
+import { access, lstat, open, readlink, realpath, stat } from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { TOPIK_ASSET_LIMITS, TOPIK_PATH_VERSION } from "./constants";
@@ -485,6 +485,13 @@ async function readPortableAssetFileAnchored(
         reason: "changed-during-read",
       });
     }
+    // Before the checks below, so that they cover the directories the attributes came from.
+    const attributeFailure = await gitAttributesFailure(
+      canonicalRoot,
+      components,
+      directoryHandles.map((directory) => () => openAnchoredAttributes(directory)),
+    );
+    if (attributeFailure !== undefined) return fail(attributeFailure);
     for (let index = 0; index < directoryHandles.length; index++) {
       const gitBoundary = await anchoredGitBoundaryFingerprint(directoryHandles[index]);
       if (!gitBoundary.ok) return fail(gitBoundary.failure);
@@ -506,12 +513,6 @@ async function readPortableAssetFileAnchored(
         reason: "changed-during-read",
       });
     }
-    const attributeFailure = await gitAttributesFailure(
-      canonicalRoot,
-      components,
-      directoryHandles.map((directory) => () => openAnchoredAttributes(directory)),
-    );
-    if (attributeFailure !== undefined) return fail(attributeFailure);
     return validatePortableAssetFile({
       path: options.path,
       type: "regular",
@@ -646,6 +647,17 @@ async function readPortableAssetFileByPath(
     const after = await fileHandle.stat({ bigint: true });
     if (!hasStableFileIdentity(before, after))
       return changed("File identity changed while hashing");
+    // Before the checks below, so that they cover the directories the attributes came from.
+    const attributeFailure = await gitAttributesFailure(
+      canonicalRoot,
+      components,
+      directories.map(
+        ({ path }) =>
+          () =>
+            openPortableEntry(join(path, ".gitattributes")),
+      ),
+    );
+    if (attributeFailure !== undefined) return fail(attributeFailure);
     // The path must still name the handle that was read, through the same directories.
     const finalEntry = await lstat(filePath, { bigint: true });
     if (
@@ -675,16 +687,14 @@ async function readPortableAssetFileByPath(
         return changed("Git worktree boundary evidence changed while the file was read");
       }
     }
-    const attributeFailure = await gitAttributesFailure(
-      canonicalRoot,
-      components,
-      directories.map(
-        ({ path }) =>
-          () =>
-            openPortableEntry(join(path, ".gitattributes")),
-      ),
-    );
-    if (attributeFailure !== undefined) return fail(attributeFailure);
+    // The path must still select the directory that was read.
+    const finalRoot = await canonicalRootIdentity(resolve(options.root));
+    if (finalRoot.canonicalRoot !== canonicalRoot || finalRoot.rootIdentity !== rootIdentity) {
+      return fail({
+        message: "Resource root changed while the file was read",
+        reason: "changed-during-read",
+      });
+    }
     return validatePortableAssetFile({
       path: options.path,
       type: "regular",
@@ -782,60 +792,84 @@ function missingFile(path: string): TopikAssetDiagnostic {
 async function ancestorAttributeFrames(
   canonicalRoot: string,
   path: string,
-): Promise<GitAttributeFrame[]> {
-  if (isIsolatedRoot(canonicalRoot)) return [];
+): Promise<
+  { ok: true; frames: GitAttributeFrame[] } | { ok: false; failure: PortableReadFailure }
+> {
+  if (isIsolatedRoot(canonicalRoot)) return { ok: true, frames: [] };
   const directories: string[] = [];
   const { dev } = await stat(canonicalRoot);
   for (let current = canonicalRoot; ; current = dirname(current)) {
     if (current !== canonicalRoot) {
       // Git does not look for a repository on another filesystem.
-      if ((await stat(current)).dev !== dev) return [];
+      if ((await stat(current)).dev !== dev) return { ok: true, frames: [] };
       directories.push(current);
     }
     if (await isGitRepositoryEntry(join(current, ".git"))) break;
-    if (dirname(current) === current) return [];
+    if (dirname(current) === current) return { ok: true, frames: [] };
   }
-  return Promise.all(
-    directories.reverse().map(async (directory, index) => {
-      const prefix = relative(directory, canonicalRoot).split(sep).join("/");
-      return {
-        rules: await ancestorAttributeRules(join(directory, ".gitattributes"), index === 0),
-        // macOS can report a decomposed name where Git and the attribute file use the composed one.
-        path: `${process.platform === "darwin" ? prefix.normalize("NFC") : prefix}/${path}`,
-      };
-    }),
-  );
+  const frames: GitAttributeFrame[] = [];
+  for (const directory of directories.reverse()) {
+    const file = await readGitAttributes(
+      () => openPortableEntry(join(directory, ".gitattributes")),
+      frames.length === 0,
+    );
+    // Such a file is not part of the project, so one that is a link, special, unreadable or
+    // oversized is skipped rather than failing every read; Git also ignores links and unreadable
+    // files. One that changes meanwhile may hold a rule that was not seen.
+    if (!file.ok && file.failure.reason === "changed-during-read") return file;
+    const prefix = relative(directory, canonicalRoot).split(sep).join("/");
+    frames.push({
+      rules: file.ok ? file.rules : [],
+      // macOS can report a decomposed name where Git and the attribute file use the composed one.
+      path: `${process.platform === "darwin" ? prefix.normalize("NFC") : prefix}/${path}`,
+    });
+  }
+  return { ok: true, frames };
 }
 
 /**
- * Whether Git would take this `.git` entry for a repository: a directory with a valid `HEAD`,
- * `objects` and `refs`, or the file of a linked worktree or submodule. Git walks past any other
- * directory. The repository a file names is not followed: where Git would fail on a broken link,
- * the directory still counts as the checkout it says it is. An entry that is there but fails to
- * be read counts too, so that an I/O error cannot hide the attributes above the root.
+ * Whether Git would take this `.git` entry for a repository: a directory with a valid `HEAD` and
+ * accessible `objects` and `refs`, or the file of a linked worktree or submodule. Git walks past
+ * any other directory. The repository a file names is not followed: where Git would fail on a
+ * broken link, the directory still counts as the checkout it says it is. An unexpected error
+ * rejects, and so fails the read: the attributes that apply are then unknown.
  */
 async function isGitRepositoryEntry(path: string): Promise<boolean> {
-  try {
-    const entry = await stat(path);
-    if (entry.isFile()) return (await readFileStart(path)).startsWith("gitdir: ");
-    if (!entry.isDirectory()) return false;
-    const head = join(path, "HEAD");
-    // The Git directory of a linked worktree names the one that holds its objects and refs.
-    const common = await readFileStart(join(path, "commondir")).catch(() => "");
-    const shared = resolve(await realpath(path), common.replace(/[\r\n]+$/u, ""));
-    const [headEntry, objects, refs] = await Promise.all([
-      lstat(head),
-      stat(join(shared, "objects")),
-      stat(join(shared, "refs")),
-    ]);
-    if (!objects.isDirectory() || !refs.isDirectory()) return false;
-    if (headEntry.isSymbolicLink()) return (await readlink(head)).startsWith("refs/");
+  const entry = await unlessAbsent(stat(path));
+  if (entry?.isFile()) {
+    const start = await unlessAbsent(readFileStart(path));
+    // A file that may not be read is still the entry of some checkout.
+    return start === undefined || start.startsWith("gitdir: ");
+  }
+  if (!entry?.isDirectory()) return false;
+  const head = join(path, "HEAD");
+  const headEntry = await unlessAbsent(lstat(head));
+  if (headEntry === undefined) return false;
+  if (headEntry.isSymbolicLink()) {
+    if (!(await readlink(head)).startsWith("refs/")) return false;
+  } else {
     // Git reads this much of the file and knows only these blanks.
-    const start = (await readFileStart(head)).slice(0, 255);
-    return /^(?:ref:[ \t\r\n]*refs\/|[0-9a-fA-F]{40})/u.test(start);
+    const start = (await unlessAbsent(readFileStart(head)))?.slice(0, 255) ?? "";
+    if (!/^(?:ref:[ \t\r\n]*refs\/|[0-9a-fA-F]{40})/u.test(start)) return false;
+  }
+  // The Git directory of a linked worktree names the one that holds its objects and refs. The
+  // system resolves the name, because `..` after a link does not lead back.
+  const common = (await unlessAbsent(readFileStart(join(path, "commondir")))) ?? "";
+  const name = common.replace(/[\r\n]+$/u, "");
+  const shared = isAbsolute(name) ? name : `${await realpath(path)}${sep}${name}`;
+  const accessible = (directory: string) =>
+    unlessAbsent(access(`${shared}${sep}${directory}`, constants.X_OK).then(() => true));
+  return (await accessible("objects")) === true && (await accessible("refs")) === true;
+}
+
+/** The result, or `undefined` for an entry that is missing or that the user may not access. */
+async function unlessAbsent<T>(operation: Promise<T>): Promise<T | undefined> {
+  try {
+    return await operation;
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code ?? "";
-    return !["ENOENT", "ENOTDIR", "ELOOP", "EACCES", "EPERM"].includes(code);
+    if (["ENOENT", "ENOTDIR", "ELOOP", "EACCES", "EPERM"].includes(code)) return undefined;
+    throw error;
   }
 }
 
@@ -843,32 +877,16 @@ async function readFileStart(path: string): Promise<string> {
   const handle = await open(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
   try {
     if (!(await handle.stat()).isFile()) return "";
-    const { buffer, bytesRead } = await handle.read(Buffer.alloc(4096), 0, 4096, 0);
-    return buffer.toString("utf8", 0, bytesRead);
+    const buffer = Buffer.alloc(4096);
+    let length = 0;
+    while (length < buffer.length) {
+      const { bytesRead } = await handle.read(buffer, length, buffer.length - length, length);
+      if (bytesRead === 0) break;
+      length += bytesRead;
+    }
+    return buffer.toString("utf8", 0, length);
   } finally {
     await handle.close().catch(() => undefined);
-  }
-}
-
-/**
- * Rules of a `.gitattributes` above the root. It is not part of the project, so one that is
- * missing, a link, special, unreadable or oversized is skipped rather than failing every read;
- * Git also ignores links and unreadable files.
- */
-async function ancestorAttributeRules(
-  path: string,
-  top: boolean,
-): Promise<readonly GitAttributeRule[]> {
-  let handle: FileHandle | undefined;
-  try {
-    handle = await openPortableEntry(path);
-    const { size } = await handle.stat({ bigint: true });
-    if (size > GIT_ATTRIBUTES_MAX_BYTES) return [];
-    return parseGitAttributes(await readInspectedFile(handle, size), top);
-  } catch {
-    return [];
-  } finally {
-    await handle?.close().catch(() => undefined);
   }
 }
 
@@ -1023,10 +1041,12 @@ async function gitAttributesFailure(
   components: readonly string[],
   attributeFiles: readonly (() => Promise<FileHandle>)[],
 ): Promise<PortableReadFailure | undefined> {
-  const frames = await ancestorAttributeFrames(canonicalRoot, components.join("/"));
+  const above = await ancestorAttributeFrames(canonicalRoot, components.join("/"));
+  if (!above.ok) return above.failure;
+  const { frames } = above;
   const isTop = frames.length === 0;
   for (const [index, openAttributes] of attributeFiles.entries()) {
-    const file = await readGitAttributes(openAttributes, isTop && index === 0);
+    const file = await readGitAttributes(openAttributes, isTop && index === 0, true);
     if (!file.ok) return file.failure;
     frames.push({ rules: file.rules, path: components.slice(index).join("/") });
   }
@@ -1038,10 +1058,11 @@ async function gitAttributesFailure(
     : undefined;
 }
 
-/** Read one `.gitattributes` file at or below the root. */
+/** Read one `.gitattributes` file; one in the project must also have a single link. */
 async function readGitAttributes(
   openAttributes: () => Promise<FileHandle>,
   top: boolean,
+  inProject = false,
 ): Promise<{ ok: true; rules: GitAttributeRule[] } | { ok: false; failure: PortableReadFailure }> {
   const fail = (message: string, reason?: PortableReadFailureReason) =>
     ({ ok: false, failure: { message, reason } }) as const;
@@ -1049,7 +1070,7 @@ async function readGitAttributes(
   try {
     handle = await openAttributes();
     const before = await handle.stat({ bigint: true });
-    if (!before.isFile() || before.nlink !== 1n)
+    if (!before.isFile() || (inProject && before.nlink !== 1n))
       return fail("Git attribute evidence is not a stable regular file", "git-filtered");
     if (before.size > GIT_ATTRIBUTES_MAX_BYTES)
       return fail("Git attribute evidence exceeds the size limit", "git-filtered");

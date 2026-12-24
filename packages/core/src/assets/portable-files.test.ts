@@ -29,6 +29,8 @@ import {
 const openSwap = vi.hoisted(() => ({ target: "", replacement: "" }));
 // Fail to open a path, or to inspect the handle it opened; count the handles closed.
 const failure = vi.hoisted(() => ({ open: "", inspect: "", closed: 0 }));
+// Run once, right after a path is opened, as another process could.
+const afterOpen = vi.hoisted(() => ({ path: "", action: async () => {} }));
 // Report resolved paths decomposed, as HFS+ (and APFS for NFD-created names) does.
 const realpathForm = vi.hoisted(() => ({ decompose: false }));
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -47,6 +49,17 @@ vi.mock("node:fs/promises", async (importOriginal) => {
       const error = Object.assign(new Error("Injected failure"), { code: "EIO" });
       if (String(args[0]) === failure.open) throw error;
       const handle = await actual.open(...args);
+      if (String(args[0]) === afterOpen.path) {
+        afterOpen.path = "";
+        const stat = handle.stat.bind(handle);
+        let inspected = 0;
+        handle.stat = (async (...options: Parameters<typeof stat>) => {
+          const stats = await stat(...options);
+          // The first inspection belongs to the open, the second decides how much is read.
+          if (++inspected === 2) await afterOpen.action();
+          return stats;
+        }) as typeof handle.stat;
+      }
       if (String(args[0]) === failure.inspect) {
         const close = handle.close.bind(handle);
         handle.stat = (() => Promise.reject(error)) as typeof handle.stat;
@@ -305,7 +318,29 @@ describe.each(PLATFORMS)("portable reads on %s", (platform) => {
     expect(reasonOf(await read(join(root, "assets"), "hero.png"))).toBe("git-filtered");
   });
 
-  test("keeps the attributes above the root when repository metadata cannot be read", async () => {
+  test("notices changes above the root while attributes are evaluated", async () => {
+    const root = await fixture();
+    await writeFile(join(root, ".git"), "gitdir: ../elsewhere\n");
+    const attributes = join(root, ".gitattributes");
+    await writeFile(attributes, "*.png filter=lfs\n");
+    const project = join(root, "assets");
+    afterOpen.path = attributes;
+    afterOpen.action = () => writeFile(attributes, `#${"x".repeat(100)}\n*.png filter=lfs\n`);
+    const grown = await readPortableAssetFile({ root: project, path: "hero.png" });
+    expect(reasonOf(grown)).toBe("changed-during-read");
+
+    await writeFile(attributes, "*.psd filter=lfs\n");
+    afterOpen.path = attributes;
+    afterOpen.action = async () => {
+      await rename(project, join(root, "previous"));
+      await mkdir(project);
+      await writeFile(join(project, "hero.png"), "next");
+    };
+    const replaced = await readPortableAssetFile({ root: project, path: "hero.png" });
+    expect(replaced.ok).toBe(false);
+  });
+
+  test("refuses a read when repository metadata cannot be read", async () => {
     const root = await fixture();
     await writeFile(join(root, ".git"), "gitdir: ../elsewhere\n");
     await writeFile(join(root, ".gitattributes"), "assets/*.png filter=lfs\n");
@@ -313,7 +348,7 @@ describe.each(PLATFORMS)("portable reads on %s", (platform) => {
     expect(reasonOf(await read())).toBe("git-filtered");
     try {
       failure.open = join(root, ".git");
-      expect(reasonOf(await read())).toBe("git-filtered");
+      expect((await read()).ok).toBe(false);
       failure.open = "";
       failure.inspect = join(root, ".gitattributes");
       failure.closed = 0;

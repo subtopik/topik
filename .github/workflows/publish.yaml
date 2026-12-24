@@ -7,6 +7,11 @@ on:
 
 permissions: read-all
 
+# A tag push and a manual dispatch never publish at the same time, and no publish is cut short.
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
 jobs:
   ci:
     uses: ./.github/workflows/ci.yaml

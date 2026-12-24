@@ -24,9 +24,9 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-latest, windows-latest]
-        # The oldest and newest supported Node.js. ci.yaml runs every supported version on
-        # Linux; these jobs exist for the operating-system differences.
-        node-version: ["22", "26"]
+        # One Node.js version per system: ci.yaml runs every supported version on Linux, these
+        # jobs exist for the operating-system differences, and macOS runners are scarce.
+        node-version: ["22"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

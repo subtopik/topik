@@ -351,6 +351,10 @@ export function sanitizeTopikDiagnosticFile(file: string | undefined): string | 
     return safeDiagnosticBasename(file);
   }
 
+  // In a local path, a separator after `?` or `#` means that a directory name contains the
+  // character. Stripping there would show part of that name instead of the file.
+  if (/^(?:\/(?!\/)|file:)[^?#]*[?#].*[\\/]/iu.test(file)) return "content";
+
   // Only URLs and absolute paths carry a query or fragment to strip. In a relative path, `?`
   // and `#` are part of a file or directory name: stripping there names a different file.
   if (

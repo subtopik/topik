@@ -22,7 +22,8 @@ export function isInteractive(
 
 /**
  * The command that opens a URL in the default browser. The URL is always one argument, never
- * parsed by a shell, so characters such as `&` in a fragment reach the browser unchanged.
+ * parsed by a shell, so characters such as `&` in a fragment reach the browser unchanged. Other
+ * users of the machine may see the arguments of a process, so the URL must not hold a secret.
  */
 export function browserOpenCommand(
   url: string,

@@ -64,7 +64,11 @@ pairing code:
 ```
 
 `GET /` lists the same links without `code`, because any local process can read
-it. `<port>` is the decimal port the server listens on, and `<code>` the eight
+it. The link that `--open` and the `o` key open has no `code` either, because
+other users of the machine may see the arguments of the program that opens it;
+the terminal shows the code to enter. A terminal may pass a printed link that you
+click to a program in the same way, so on a shared machine enter the code instead.
+`<port>` is the decimal port the server listens on, and `<code>` the eight
 digits of the pairing code. The fragment, without its
 leading `#`, is form-encoded like a query string, so `URLSearchParams` reads it.
 The browser does not send a fragment to the editor's server. An editor that serves

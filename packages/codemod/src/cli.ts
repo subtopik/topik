@@ -3,9 +3,17 @@
 import { resolve } from "node:path";
 import { boolean, command, positional, run } from "@drizzle-team/brocli";
 import { version } from "../package.json";
-import { migrationInputProblem, runMintlify } from "./runner";
+import { migrationInputProblem, runMintlify, type RunSummary } from "./runner";
+import { terminalLine, terminalLines } from "./terminal-text";
 
 const MANIFEST_GUIDE_URL = "https://github.com/subtopik/topik/blob/main/docs/resources/manifest.md";
+
+// File names, and messages that quote them, come from the directory being converted.
+const printLine = (line: string) => console.log(terminalLine(line));
+const printErrorLine = (line: string) => console.error(terminalLine(line));
+/** The exact patch for a pipe or file; a terminal shows it without obeying its characters. */
+const printPatch = (patch: string) =>
+  process.stdout.write(process.stdout.isTTY ? terminalLines(patch) : patch);
 
 const mintlify = command({
   name: "mintlify",
@@ -26,23 +34,31 @@ const mintlify = command({
     const dir = resolve(options.dir);
     const problem = await migrationInputProblem(dir);
     if (problem !== undefined) {
-      console.error(problem);
+      printErrorLine(problem);
       process.exit(1);
     }
 
     const diff = options.diff === true;
-    const summary = await runMintlify({
-      dir,
-      dryRun: options.dryRun,
-      keepExtension: options.keepExtension,
-      diff,
-    });
+    let summary: RunSummary;
+    try {
+      summary = await runMintlify({
+        dir,
+        dryRun: options.dryRun,
+        keepExtension: options.keepExtension,
+        diff,
+      });
+    } catch (error) {
+      // Such as a folder that cannot be read, whose path is in the message.
+      printErrorLine(`✗ ${error instanceof Error ? error.message : String(error)}`);
+      process.exitCode = 1;
+      return;
+    }
 
     const dry = options.dryRun || diff;
     // With --diff, stdout carries only the patch, so progress moves to stderr.
-    const log = diff ? console.error : console.log;
+    const log = diff ? printErrorLine : printLine;
     for (const file of summary.files) {
-      if (file.diff) process.stdout.write(file.diff);
+      if (file.diff) printPatch(file.diff);
       const rename = file.newRelativePath ? ` → ${file.newRelativePath}` : "";
       if (file.changed && file.contentChanged)
         log(`  ${dry ? "would convert" : "converted"} ${file.relativePath}${rename}`);
@@ -57,36 +73,36 @@ const mintlify = command({
       }
     }
     const navigation = summary.navigation;
-    if (navigation?.diff) process.stdout.write(navigation.diff);
+    if (navigation?.diff) printPatch(navigation.diff);
     if (navigation?.changed)
       log(`  ${dry ? "would write" : "wrote"} ${navigation.output} from ${navigation.source}`);
 
     let errors = 0;
     for (const file of summary.files) {
       if (file.error !== undefined) {
-        console.error(`✗ ${file.relativePath} — ${file.error}`);
+        printErrorLine(`✗ ${file.relativePath} — ${file.error}`);
         errors++;
       }
       for (const warning of file.warnings) {
-        console.error(
+        printErrorLine(
           `⚠ ${file.relativePath}:${warning.line}:${warning.column} — ${warning.message}`,
         );
       }
     }
     if (navigation?.error !== undefined) {
-      console.error(`✗ ${navigation.output} — ${navigation.error}`);
+      printErrorLine(`✗ ${navigation.output} — ${navigation.error}`);
       errors++;
     }
     for (const warning of navigation?.warnings ?? [])
-      console.error(`⚠ ${navigation?.source} — ${warning}`);
+      printErrorLine(`⚠ ${navigation?.source} — ${warning}`);
 
-    for (const notice of summary.notices) console.error(`ℹ ${notice}`);
+    for (const notice of summary.notices) printErrorLine(`ℹ ${notice}`);
     if (navigation?.changed)
-      console.error(
+      printErrorLine(
         `ℹ topik lint needs a project manifest (.topik.yaml) that lists ${navigation.output} as a wiki source: ${MANIFEST_GUIDE_URL}`,
       );
     if (diff && (summary.files.some((file) => file.diff) || navigation?.diff))
-      console.error(
+      printErrorLine(
         "ℹ Paths in the patch are relative to the converted directory. In a Git repository, apply it from the repository root with git apply --directory=<path of that directory>",
       );
 
@@ -96,7 +112,7 @@ const mintlify = command({
       log(`⚠ ${summary.warnings} warning(s)`);
     }
     if (errors > 0) {
-      console.error(`✗ ${errors} file(s) failed`);
+      printErrorLine(`✗ ${errors} file(s) failed`);
       process.exitCode = 1;
     }
   },

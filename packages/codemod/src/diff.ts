@@ -44,11 +44,18 @@ function splitLines(text: string): string[] {
   return text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
 }
 
-/** Git's C-style quoting for paths with quotes, backslashes or control characters. */
+const QUOTED_CHARACTER = /["\\\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/gu;
+
+/**
+ * Git's C-style quoting for paths with quotes, backslashes, control characters or characters that
+ * reorder text. An octal escape stands for one byte of the UTF-8 name.
+ */
 function quotePath(path: string): string {
-  if (!/["\\\p{Cc}]/u.test(path)) return path;
+  if (path.search(QUOTED_CHARACTER) === -1) return path;
   const escapes: Record<string, string> = { '"': '\\"', "\\": "\\\\", "\t": "\\t", "\n": "\\n" };
-  return `"${path.replace(/["\\\p{Cc}]/gu, (character) => escapes[character] ?? `\\${character.charCodeAt(0).toString(8).padStart(3, "0")}`)}"`;
+  const octal = (character: string) =>
+    [...Buffer.from(character)].map((byte) => `\\${byte.toString(8).padStart(3, "0")}`).join("");
+  return `"${path.replace(QUOTED_CHARACTER, (character) => escapes[character] ?? octal(character))}"`;
 }
 
 function diffLines(a: readonly string[], b: readonly string[]): Operation[] {

@@ -16,6 +16,7 @@ import {
   formatPairingUpdate,
   installShortcuts,
   installShutdownHandlers,
+  openEditorPage,
   parseDevPort,
   startDevServer,
   type StartedDevServer,
@@ -1122,6 +1123,26 @@ describe("startup banner", () => {
       port: "4321",
       code: "12345678",
     });
+  });
+
+  test("opens the editor without the pairing code in the opener's arguments", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      const running = { allowedOrigins: [WRITE_ORIGIN], port: 4321, pairing: { code: "12345678" } };
+      const open = vi.fn(async () => true);
+      await openEditorPage(running, open);
+      expect(open.mock.calls).toEqual([[`${WRITE_ORIGIN}/connect#port=4321`]]);
+      expect(log.mock.calls).toEqual([
+        ["Opening the editor. Enter the pairing code there: 1234-5678"],
+      ]);
+
+      await openEditorPage(running, async () => false);
+      expect(log).toHaveBeenLastCalledWith(
+        `Could not open a browser. Open ${WRITE_ORIGIN}/connect#port=4321&code=12345678`,
+      );
+    } finally {
+      log.mockRestore();
+    }
   });
 
   test("prints the replacement code after a pairing and after a lockout", () => {

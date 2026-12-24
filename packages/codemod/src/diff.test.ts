@@ -109,6 +109,12 @@ describe("unifiedDiff", () => {
     ]);
   });
 
+  test("quotes characters that act on a terminal as UTF-8 bytes", () => {
+    expect(unifiedDiff("a\u001b\u009b\u202e.mdx", "a.md", "x\n", "x\n")).toContain(
+      String.raw`rename from "a\033\302\233\342\200\256.mdx"`,
+    );
+  });
+
   test("quotes paths the way git does", () => {
     expect(unifiedDiff('q"t.mdx', 'q"t.md', "x\n", "x\n").split("\n")[0]).toBe(
       'diff --git "a/q\\"t.mdx" "b/q\\"t.md"',

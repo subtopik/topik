@@ -144,6 +144,9 @@ test("a YouTube URL belongs in the youtube component", () => {
   for (const url of [
     "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=90s",
     "https://youtu.be/dQw4w9WgXcQ",
+    // A playlist and a channel's live stream are no video files either.
+    "https://www.youtube.com/embed/videoseries?list=PLabc",
+    "https://www.youtube.com/embed/live_stream?channel=UCabc",
   ])
     expect(diagnosticIds(`{% video src="${url}" title="Intro" /%}`)).toContain(
       "topik-video-youtube",

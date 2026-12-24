@@ -648,17 +648,7 @@ export const dev = command({
       }),
     );
 
-    // Built on each open: a code is used once, so the link must carry the current one.
-    const openEditor = () => {
-      const editorUrl = editorConnectUrl(
-        runningServer.allowedOrigins[0]!,
-        runningServer.port,
-        runningServer.pairing.code,
-      );
-      void openBrowser(editorUrl).then((opened) => {
-        if (!opened) console.log(`Could not open a browser. Open ${editorUrl}`);
-      });
-    };
+    const openEditor = () => void openEditorPage(runningServer);
     if (options.open) openEditor();
 
     const shutdownHandlers = installShutdownHandlers(runningServer);
@@ -672,6 +662,25 @@ export const dev = command({
     }
   },
 });
+
+/**
+ * @internal Open the editor for a running server. Other users of the machine may see the opener's
+ * arguments, so the link leaves out the pairing code and the terminal says which one to enter.
+ * The code is read on each open, because each is used once.
+ */
+export async function openEditorPage(
+  running: Pick<StartedDevServer, "allowedOrigins" | "port"> & { pairing: { code: string } },
+  open: (url: string) => Promise<boolean> = openBrowser,
+): Promise<void> {
+  const origin = running.allowedOrigins[0]!;
+  console.log(
+    `Opening the editor. Enter the pairing code there: ${formatPairingCode(running.pairing.code)}`,
+  );
+  if (await open(editorConnectUrl(origin, running.port))) return;
+  console.log(
+    `Could not open a browser. Open ${editorConnectUrl(origin, running.port, running.pairing.code)}`,
+  );
+}
 
 /** @internal The startup lines: where to open the editor and where the server listens. */
 export function formatDevBanner(options: {

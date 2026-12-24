@@ -53,6 +53,28 @@ describe("codemod CLI file results", () => {
     await import("./cli");
   }
 
+  test.skipIf(process.platform === "win32")("escapes file names and errors", async () => {
+    const name = "a\u001b[31m\n✓ converted\u202e";
+    await writeFile(join(dir, `${name}.md`), "# Existing\n");
+    await writeFile(join(dir, `${name}.mdx`), "<Note>Text</Note>\n");
+    await runCli(true);
+    vi.resetModules();
+    vi.mocked(runMintlify).mockRejectedValueOnce(new Error(`EACCES: scandir '${name}'`));
+    await runCli(true);
+
+    const printed = [...vi.mocked(console.log).mock.calls, ...vi.mocked(console.error).mock.calls]
+      .flat()
+      .map(String);
+    const escaped = String.raw`a\u001b[31m\n✓ converted\u202e`;
+    expect(printed).toContain(`  would convert ${escaped}.mdx`);
+    expect(printed).toContain(
+      `✗ ${escaped}.mdx — Skipping rename: destination ${escaped}.md already exists`,
+    );
+    expect(printed).toContain(`✗ EACCES: scandir '${escaped}'`);
+    expect(printed.join("")).not.toMatch(/[\p{Cc}\p{Bidi_Control}]/u);
+    expect(process.exitCode).toBe(1);
+  });
+
   test.each([false, true])(
     "reports collisions and processes other files (dry run: %s)",
     async (dryRun) => {
@@ -280,5 +302,18 @@ describe.skipIf(!existsSync(builtCli) && !inCI)("built topik-codemod binary", ()
   test.each([["--version"], ["-v"]])("prints the package version for %s", async (flag) => {
     const { stdout } = await execFileAsync(process.execPath, [builtCli, flag]);
     expect(stdout).toBe(`${packageJson.version}\n`);
+  });
+
+  test.each([
+    [["mintlify", "first.md", "b\u001b[31m\u202e.md"], String.raw`b\u001b[31m\u202e.md`],
+    [["c\u001b[31m"], String.raw`c\u001b[31m`],
+  ])("escapes the rejected arguments %j", async (args, escaped) => {
+    const failure = await execFileAsync(process.execPath, [builtCli, ...args]).then(
+      () => undefined,
+      (error: { stdout: string; stderr: string }) => error,
+    );
+    const printed = `${failure?.stdout}${failure?.stderr}`;
+    expect(printed).toContain(escaped);
+    expect(printed.replaceAll("\n", "")).not.toMatch(/[\p{Cc}\p{Bidi_Control}]/u);
   });
 });

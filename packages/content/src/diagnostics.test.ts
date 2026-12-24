@@ -160,6 +160,21 @@ describe("diagnostic file sanitization", () => {
     expect(sanitizeTopikDiagnosticFile("https://example.test/lesson.md?x=1")).toBe("lesson.md");
   });
 
+  test.each([
+    "/Users/me/SENSITIVE#DIRECTORY/lesson.md",
+    "/SENSITIVE?DIRECTORY/lesson.md",
+    "/Users/me/SENSITIVE#DIRECTORY/a?b.md",
+    "file:///Users/me/SENSITIVE#DIRECTORY/lesson.md",
+    "//server/share/SENSITIVE#DIRECTORY/lesson.md",
+    "///tmp/SENSITIVE?DIRECTORY/lesson.md",
+  ])("does not show part of a directory name as the file: %s", (file) => {
+    expect(sanitizeTopikDiagnosticFile(file)).toBe("content");
+  });
+
+  test("a URL's query may contain a slash", () => {
+    expect(sanitizeTopikDiagnosticFile("https://example.test/lesson.md?next=/a")).toBe("lesson.md");
+  });
+
   test("keeps only the basename of an absolute path with spaces", () => {
     expect(sanitizeTopikDiagnosticFile("/Users/Jane Doe/project/lesson one.md")).toBe(
       "lesson one.md",

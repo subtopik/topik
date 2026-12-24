@@ -219,8 +219,10 @@ At startup it prints an `Open in editor` link for each allowed origin and a
 pairing code. The editor exchanges the code for a session token, so only an
 editor you pair can read your content; the link carries the code, so opening it
 pairs without typing. Each code works once, and the next one is printed after
-a pairing. `--open` opens the first link in the default browser. In a terminal, type `o` and Enter to
-open the editor, or `q` and Enter to stop the server.
+a pairing. `--open` opens the editor at the first origin in the default browser;
+enter the code from the terminal there, because the link leaves it out: other
+users of the machine may see the links a program opens. In a terminal, type `o`
+and Enter to open the editor, or `q` and Enter to stop the server.
 
 ## File safety on macOS and Windows
 

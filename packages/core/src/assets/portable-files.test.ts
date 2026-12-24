@@ -17,18 +17,20 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/tes
 import {
   DEFAULT_FILE_SAFETY,
   classifyPortableNavigationPath,
-  findTrustedGitExecutable,
   portableReadFailureReason,
   readPortableAssetFile,
   readPortableAssetFileWithReadHookForTest,
   readPortableAssetFileWithTraversalHookForTest,
-  trustedGitLocations,
   usesPortableFileReads,
   type FileSafety,
 } from "./files";
 
 // Swap a file between the reader's inspection and its open, without changing what is read.
 const openSwap = vi.hoisted(() => ({ target: "", replacement: "" }));
+// Fail to open a path, or to inspect the handle it opened; count the handles closed.
+const failure = vi.hoisted(() => ({ open: "", inspect: "", closed: 0 }));
+// Run once, right after a path is opened, as another process could.
+const afterOpen = vi.hoisted(() => ({ path: "", action: async () => {} }));
 // Report resolved paths decomposed, as HFS+ (and APFS for NFD-created names) does.
 const realpathForm = vi.hoisted(() => ({ decompose: false }));
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -44,10 +46,35 @@ vi.mock("node:fs/promises", async (importOriginal) => {
         await actual.rename(openSwap.replacement, openSwap.target);
         openSwap.target = "";
       }
-      return actual.open(...args);
+      const error = Object.assign(new Error("Injected failure"), { code: "EIO" });
+      if (String(args[0]) === failure.open) throw error;
+      const handle = await actual.open(...args);
+      if (String(args[0]) === afterOpen.path) {
+        afterOpen.path = "";
+        const stat = handle.stat.bind(handle);
+        let inspected = 0;
+        handle.stat = (async (...options: Parameters<typeof stat>) => {
+          const stats = await stat(...options);
+          // The first inspection belongs to the open, the second decides how much is read.
+          if (++inspected === 2) await afterOpen.action();
+          return stats;
+        }) as typeof handle.stat;
+      }
+      if (String(args[0]) === failure.inspect) {
+        const close = handle.close.bind(handle);
+        handle.stat = (() => Promise.reject(error)) as typeof handle.stat;
+        handle.close = () => {
+          failure.closed++;
+          return close();
+        };
+      }
+      return handle;
     }) as typeof actual.open,
   };
 });
+
+/** The real platform, which a simulated one hides during a test. */
+const HOST_PLATFORM = process.platform;
 
 /**
  * The portable reader runs natively on macOS and Windows (see the compiler-portability
@@ -280,30 +307,69 @@ describe.each(PLATFORMS)("portable reads on %s", (platform) => {
     });
   });
 
-  // Runs the real Git, whose first start on a CI runner (the macOS Xcode shim) can take seconds.
-  const realGit = { timeout: 30_000 };
-  test("refuses a nested Git worktree and asks Git inside a worktree", realGit, async () => {
+  test("refuses a nested Git worktree and applies attributes above the root", async () => {
     const root = await fixture();
     await mkdir(join(root, "assets", ".git"));
-    expect(reasonOf(await readPortableAssetFile({ root, path: "assets/hero.png" }))).toBe(
-      "git-submodule",
-    );
+    const read = (from: string, path: string) => readPortableAssetFile({ root: from, path });
+    expect(reasonOf(await read(root, "assets/hero.png"))).toBe("git-submodule");
     await rm(join(root, "assets", ".git"), { recursive: true });
 
-    // A minimal worktree whose only filter is in .git/info/attributes, which only Git sees.
-    await mkdir(join(root, ".git", "info"), { recursive: true });
-    await mkdir(join(root, ".git", "objects"));
-    await mkdir(join(root, ".git", "refs", "heads"), { recursive: true });
+    await mkdir(join(root, ".git", "objects"), { recursive: true });
+    await mkdir(join(root, ".git", "refs"));
     await writeFile(join(root, ".git", "HEAD"), "ref: refs/heads/main\n");
-    await writeFile(join(root, ".git", "config"), "[core]\n\trepositoryformatversion = 0\n");
-    await writeFile(join(root, ".git", "info", "attributes"), "*.png filter=lfs\n");
-    const reason = reasonOf(await readPortableAssetFile({ root, path: "assets/hero.png" }));
-    // Simulated Windows on a Linux host finds no Git in Program Files and fails closed.
-    expect(reason).toBe(
-      (await findTrustedGitExecutable()) === undefined
-        ? "git-evidence-unavailable"
-        : "git-filtered",
-    );
+    await writeFile(join(root, ".gitattributes"), "assets/*.png filter=lfs\n");
+    expect(reasonOf(await read(join(root, "assets"), "hero.png"))).toBe("git-filtered");
+  });
+
+  test("notices changes above the root while attributes are evaluated", async () => {
+    const root = await fixture();
+    await writeFile(join(root, ".git"), "gitdir: ../elsewhere\n");
+    const attributes = join(root, ".gitattributes");
+    await writeFile(attributes, "*.png filter=lfs\n");
+    const project = join(root, "assets");
+    afterOpen.path = attributes;
+    afterOpen.action = () => writeFile(attributes, `#${"x".repeat(100)}\n*.png filter=lfs\n`);
+    const grown = await readPortableAssetFile({ root: project, path: "hero.png" });
+    expect(reasonOf(grown)).toBe("changed-during-read");
+
+    await writeFile(attributes, "*.psd filter=lfs\n");
+    afterOpen.path = attributes;
+    let swapped = false;
+    afterOpen.action = async () => {
+      try {
+        await rename(project, join(root, "previous"));
+      } catch (error) {
+        // Windows does not rename a directory while the reader holds a file in it open.
+        if (HOST_PLATFORM !== "win32") throw error;
+        return;
+      }
+      swapped = true;
+      await mkdir(project);
+      await writeFile(join(project, "hero.png"), "next");
+    };
+    const replaced = await readPortableAssetFile({ root: project, path: "hero.png" });
+    expect(swapped || HOST_PLATFORM === "win32").toBe(true);
+    expect(replaced.ok).toBe(!swapped);
+  });
+
+  test("refuses a read when repository metadata cannot be read", async () => {
+    const root = await fixture();
+    await writeFile(join(root, ".git"), "gitdir: ../elsewhere\n");
+    await writeFile(join(root, ".gitattributes"), "assets/*.png filter=lfs\n");
+    const read = () => readPortableAssetFile({ root: join(root, "assets"), path: "hero.png" });
+    expect(reasonOf(await read())).toBe("git-filtered");
+    try {
+      failure.open = join(root, ".git");
+      expect((await read()).ok).toBe(false);
+      failure.open = "";
+      failure.inspect = join(root, ".gitattributes");
+      failure.closed = 0;
+      await read();
+      expect(failure.closed).toBe(1);
+    } finally {
+      failure.open = "";
+      failure.inspect = "";
+    }
   });
 
   test(`${platform === "win32" ? "drops" : "keeps"} the executable-bit check`, async () => {
@@ -324,18 +390,6 @@ describe.each(PLATFORMS)("portable reads on %s", (platform) => {
     if (platform === "win32") expect(result).toMatchObject({ ok: true });
     else if (sparse.blocks * 512 < sparse.size) expect(reasonOf(result)).toBe("special-file");
     else expect(result).toMatchObject({ ok: true });
-  });
-
-  test(`trusts Git ${platform === "win32" ? "by fixed location" : "by owner and mode"}`, async () => {
-    const root = await fixture();
-    const plain = join(root, "git-plain");
-    await writeFile(plain, "data\n");
-    await chmod(plain, 0o644);
-    expect(trustedGitLocations()[0]).toBe(
-      platform === "win32" ? "C:\\Program Files\\Git\\cmd\\git.exe" : "/usr/bin/git",
-    );
-    // Windows reports no execute bits or owner, so only the location can establish trust.
-    expect(await findTrustedGitExecutable([plain])).toBe(platform === "win32" ? plain : undefined);
   });
 
   test("classifies directories without following links", async (context) => {

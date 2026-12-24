@@ -323,39 +323,6 @@ describe("descriptor-anchored filesystem reads", () => {
   });
 
   test.skipIf(process.platform !== "linux")(
-    "rejects a real Gitlink index ancestor without relying on nested descriptor type",
-    async () => {
-      const parent = await mkdtemp(join(tmpdir(), "topik-real-submodule-"));
-      roots.push(parent);
-      const origin = join(parent, "origin");
-      const root = join(parent, "root");
-      await createGitRepository(origin);
-      await writeFile(join(origin, "hero.png"), PNG_BYTES);
-      await git(origin, "add", "hero.png");
-      await git(origin, "commit", "-qm", "fixture");
-      await createGitRepository(root);
-      await git(
-        root,
-        "-c",
-        "protocol.file.allow=always",
-        "submodule",
-        "add",
-        "-q",
-        origin,
-        "vendor/module",
-      );
-      const index = await gitOutput(root, "ls-files", "--stage", "--", "vendor/module");
-      expect(index).toMatch(/^160000 /u);
-      await rm(join(root, "vendor", "module", ".git"), { recursive: true, force: true });
-
-      expect(await readPortableAssetFile({ root, path: "vendor/module/hero.png" })).toMatchObject({
-        ok: false,
-        diagnostics: [{ id: "TOPIK_ASSET_FILE_TYPE_UNSUPPORTED" }],
-      });
-    },
-  );
-
-  test.skipIf(process.platform !== "linux")(
     "rejects an unindexed nested Git worktree boundary",
     async () => {
       const parent = await mkdtemp(join(tmpdir(), "topik-nested-worktree-"));
@@ -377,9 +344,9 @@ describe("descriptor-anchored filesystem reads", () => {
     ["LFS", "*.png filter=lfs\n"],
     ["custom filter", "hero.png filter=custom\n"],
     ["working-tree encoding", "*.png working-tree-encoding=UTF-16\n"],
-    ["unproven character class", "[h]ero.png filter=lfs\n"],
-    ["unproven recursive pattern", "**/*.png filter=lfs\n"],
-  ])("rejects effective or unproven %s attributes", async (_name, attributes) => {
+    ["character class", "[h]ero.png filter=lfs\n"],
+    ["recursive pattern", "**/*.png filter=lfs\n"],
+  ])("rejects an effective %s", async (_name, attributes) => {
     const root = await mkdtemp(join(tmpdir(), "topik-attributes-"));
     roots.push(root);
     await writeFile(join(root, ".gitattributes"), attributes);
@@ -504,41 +471,164 @@ describe("descriptor-anchored filesystem reads", () => {
     ).toMatchObject({ ok: false });
   });
 
-  test("evaluates effective ancestor, info, and configured global Git attributes", async () => {
-    const repository = await mkdtemp(join(tmpdir(), "topik-effective-attributes-"));
-    roots.push(repository);
-    await createMinimalWorktree(repository);
-    const root = join(repository, "nested");
-    await mkdir(root);
-    await writeFile(join(root, "file.bin"), "bytes");
+  describe("attributes above the root", () => {
+    /** A repository with its root in `site/docs`, and `read` for a file in that root. */
+    async function nestedRoot() {
+      const repository = await mkdtemp(join(tmpdir(), "topik-ancestor-attributes-"));
+      roots.push(repository);
+      const root = join(repository, "site", "docs");
+      await mkdir(join(root, "img"), { recursive: true });
+      await writeFile(join(root, "img", "hero.png"), PNG_BYTES);
+      const attributes = (directory: string, text: string) =>
+        writeFile(join(repository, directory, ".gitattributes"), text);
+      const read = async () => (await readPortableAssetFile({ root, path: "img/hero.png" })).ok;
+      return { repository, root, attributes, read };
+    }
 
-    await writeFile(join(repository, ".gitattributes"), "*.bin filter=lfs\n");
-    expect(await readPortableAssetFile({ root, path: "file.bin" })).toMatchObject({ ok: false });
+    test.each([
+      ["*.png filter=lfs", false],
+      ["*.png working-tree-encoding=UTF-16", false],
+      ["site/docs/img/*.png filter=lfs", false],
+      ["/site/**/hero.png filter=lfs", false],
+      ["*.[pP][nN][gG] filter=lfs", false],
+      ["[attr]stored filter=lfs\n*.png stored", false],
+      ["/*.png filter=lfs", true],
+      ["docs/img/*.png filter=lfs", true],
+      ["*.psd filter=lfs", true],
+      ["* text=auto\n*.png binary", true],
+    ])("applies %j relative to the repository", async (rule, ok) => {
+      const { repository, attributes, read } = await nestedRoot();
+      await attributes(".", `${rule}\n`);
+      // Without a repository, files above the root say nothing about it.
+      expect(await read()).toBe(true);
+      await createMinimalWorktree(repository);
+      expect(await read()).toBe(ok);
+    });
 
-    await writeFile(join(root, ".gitattributes"), "file.bin !filter\n");
-    expect(await readPortableAssetFile({ root, path: "file.bin" })).toMatchObject({ ok: true });
+    test("lets the deepest file decide", async () => {
+      const { repository, attributes, read } = await nestedRoot();
+      await createMinimalWorktree(repository);
+      await attributes(".", "*.png filter=lfs\n");
+      for (const directory of ["site", "site/docs", "site/docs/img"]) {
+        await attributes(directory, "*.png -filter\n");
+        expect(await read()).toBe(true);
+        await attributes(directory, "*.png filter=lfs\n");
+        expect(await read()).toBe(false);
+      }
+    });
 
-    // `git check-attr` reports `-filter` as `unset`: no filter runs.
-    await writeFile(join(root, ".gitattributes"), "file.bin -filter\n");
-    expect(await readPortableAssetFile({ root, path: "file.bin" })).toMatchObject({ ok: true });
+    test("accepts macro definitions only at the top of the repository, as Git does", async () => {
+      const { repository, attributes, read } = await nestedRoot();
+      await createMinimalWorktree(repository);
+      await attributes("site/docs", "[attr]stored filter=lfs\n*.png stored\n");
+      expect(await read()).toBe(true);
+      await attributes(".", "[attr]stored filter=lfs\n");
+      expect(await read()).toBe(false);
+    });
 
-    await mkdir(join(repository, ".git", "info"));
-    await writeFile(join(repository, ".git", "info", "attributes"), "*.bin filter=info\n");
-    expect(await readPortableAssetFile({ root, path: "file.bin" })).toMatchObject({ ok: false });
+    test("starts at the nearest repository that Git would accept", async () => {
+      const { repository, attributes, read } = await nestedRoot();
+      await createMinimalWorktree(repository);
+      await attributes(".", "*.png filter=lfs\n");
+      // Git walks past a `.git` directory that is not a repository.
+      const marker = join(repository, "site", ".git");
+      await mkdir(marker);
+      await writeFile(join(marker, "HEAD"), "ref: refs/heads/main\n");
+      expect(await read()).toBe(false);
+      await mkdir(join(marker, "objects"));
+      await mkdir(join(marker, "refs"));
+      for (const head of [
+        "",
+        "REF: refs/heads/main\n",
+        "ref: elsewhere\n",
+        "ref:\u00a0refs/heads/main\n",
+        `ref:${" ".repeat(251)}refs/heads/main\n`,
+      ]) {
+        await writeFile(join(marker, "HEAD"), head);
+        expect(await read()).toBe(false);
+      }
+      await writeFile(join(marker, "HEAD"), "ref: refs/heads/main\n");
+      expect(await read()).toBe(true);
+      // Objects and refs may live in a shared directory.
+      await rm(join(marker, "objects"), { recursive: true });
+      await rm(join(marker, "refs"), { recursive: true });
+      expect(await read()).toBe(false);
+      await writeFile(join(marker, "commondir"), "../../.git\n");
+      expect(await read()).toBe(true);
+      // The shared directory is relative to the real one, not to a link to it.
+      const linked = join(repository, "deep", "er", "git");
+      await mkdir(linked, { recursive: true });
+      await writeFile(join(linked, "HEAD"), "ref: refs/heads/main\n");
+      await writeFile(join(linked, "commondir"), "../../../.git\n");
+      await rm(marker, { recursive: true });
+      await symlink(linked, marker, "junction");
+      expect(await read()).toBe(true);
+      // A linked worktree or a submodule is a checkout of its own.
+      await rm(marker, { recursive: true });
+      await writeFile(marker, "gitdir: ../elsewhere\n");
+      expect(await read()).toBe(true);
+    });
 
-    await writeFile(join(repository, ".git", "info", "attributes"), "");
-    await writeFile(join(repository, ".gitattributes"), "");
-    const globalAttributes = join(repository, "global-attributes");
-    const globalConfig = join(repository, "global-config");
-    await writeFile(globalAttributes, "*.bin working-tree-encoding=UTF-16\n");
-    await writeFile(globalConfig, `[core]\n\tattributesFile = ${globalAttributes}\n`);
-    const previousGlobal = process.env.GIT_CONFIG_GLOBAL;
-    process.env.GIT_CONFIG_GLOBAL = globalConfig;
-    try {
-      expect(await readPortableAssetFile({ root, path: "file.bin" })).toMatchObject({ ok: false });
-    } finally {
-      if (previousGlobal === undefined) delete process.env.GIT_CONFIG_GLOBAL;
-      else process.env.GIT_CONFIG_GLOBAL = previousGlobal;
+    test("reads a root that is itself a linked worktree or submodule", async () => {
+      const { repository, root, attributes, read } = await nestedRoot();
+      await createMinimalWorktree(repository);
+      await attributes(".", "*.png filter=lfs\n");
+      await writeFile(join(root, ".git"), "gitdir: ../../.git/modules/docs\n");
+      expect(await read()).toBe(true);
+      await attributes("site/docs", "*.png filter=lfs\n");
+      expect(await read()).toBe(false);
+    });
+
+    test.skipIf(process.platform === "win32")(
+      "skips a file above the root that cannot be read safely",
+      { timeout: 10_000 },
+      async () => {
+        const { repository, attributes, read } = await nestedRoot();
+        await createMinimalWorktree(repository);
+        const path = join(repository, ".gitattributes");
+        const rule = "*.png filter=lfs\n";
+        await writeFile(join(repository, "rules"), rule);
+        await symlink("rules", path);
+        expect(await read()).toBe(true);
+        await rm(path);
+        await execFileAsync("mkfifo", [path]);
+        expect(await read()).toBe(true);
+        await rm(path);
+        await attributes(".", rule + "#".repeat(128 * 1024));
+        expect(await read()).toBe(true);
+        // Git reads other encodings line by line, so a stray byte hides nothing.
+        await writeFile(path, Buffer.concat([Buffer.from([0xff, 0x0a]), Buffer.from(rule)]));
+        expect(await read()).toBe(false);
+      },
+    );
+  });
+
+  test("matches bracket expressions and escapes as Git does", async () => {
+    const root = await mkdtemp(join(tmpdir(), "topik-attribute-brackets-"));
+    roots.push(root);
+    for (const name of ["a.png", "wiki.yaml", "a-b", "é"]) await writeFile(join(root, name), "x");
+    for (const [pattern, name, matches] of [
+      ["*.[jJ][pP][gG]", "wiki.yaml", false],
+      ["*.[pP][nN][gG]", "a.png", true],
+      ["[!a]*", "a.png", false],
+      ["[!a]*", "wiki.yaml", true],
+      ["[^b-z].png", "a.png", true],
+      ["[z-a].png", "a.png", false],
+      ["a[]-]b", "a-b", true],
+      ["a[a-]b", "a-b", true],
+      ["[[:alpha:]].png", "a.png", true],
+      ["[[:digit:]].png", "a.png", false],
+      ["[[:unknown:]].png", "a.png", false],
+      ["[a.png", "a.png", false],
+      ["\\a.png", "a.png", true],
+      ["a\\*", "a.png", false],
+      // Brackets match one byte, so a two-byte character needs two.
+      ["[é]", "é", false],
+      ["[é][é]", "é", true],
+    ] as const) {
+      await writeFile(join(root, ".gitattributes"), `${pattern} filter=lfs\n`);
+      const result = await readPortableAssetFile({ root, path: name });
+      expect(result.ok, `${pattern} ${name}`).toBe(!matches);
     }
   });
 
@@ -620,6 +710,41 @@ describe("descriptor-anchored filesystem reads", () => {
     },
   );
 
+  test("rejects a project directory replaced after the bytes are read", async () => {
+    const parent = await mkdtemp(join(tmpdir(), "topik-root-race-"));
+    roots.push(parent);
+    const root = join(parent, "project");
+    for (const directory of [root, join(parent, "next")]) {
+      await mkdir(directory);
+      await writeFile(join(directory, "hero.png"), PNG_BYTES);
+    }
+    // Windows does not rename a directory that holds an open file.
+    if (process.platform === "win32") return;
+    const result = await readPortableAssetFileWithReadHookForTest(
+      { root, path: "hero.png" },
+      async () => {
+        await rename(root, join(parent, "previous"));
+        await rename(join(parent, "next"), root);
+      },
+    );
+    expect(result.ok).toBe(false);
+  });
+
+  test.skipIf(process.platform !== "linux")(
+    "rejects a filter introduced while the directories are opened",
+    async () => {
+      const root = await mkdtemp(join(tmpdir(), "topik-attribute-race-"));
+      roots.push(root);
+      await mkdir(join(root, "assets"));
+      await writeFile(join(root, "assets", "hero.png"), PNG_BYTES);
+      const result = await readPortableAssetFileWithTraversalHookForTest(
+        { root, path: "assets/hero.png" },
+        () => writeFile(join(root, "assets", ".gitattributes"), "*.png filter=lfs\n"),
+      );
+      expect(result.ok).toBe(false);
+    },
+  );
+
   test.skipIf(process.platform !== "linux")(
     "rejects a nested Git boundary introduced after the bytes are read",
     async () => {
@@ -641,43 +766,12 @@ describe("descriptor-anchored filesystem reads", () => {
       });
     },
   );
-
-  test.skipIf(process.platform !== "linux")(
-    "rejects a Gitlink index mode introduced after the bytes are read",
-    async () => {
-      const root = await mkdtemp(join(tmpdir(), "topik-gitlink-race-"));
-      roots.push(root);
-      await createGitRepository(root);
-      await mkdir(join(root, "assets"));
-      await writeFile(join(root, "assets", "hero.png"), PNG_BYTES);
-      await git(root, "add", "assets/hero.png");
-      await git(root, "commit", "-qm", "fixture");
-      const commit = (await gitOutput(root, "rev-parse", "HEAD")).trim();
-
-      const result = await readPortableAssetFileWithReadHookForTest(
-        { root, path: "assets/hero.png" },
-        async () => {
-          await git(root, "rm", "--cached", "-qr", "assets");
-          await git(root, "update-index", "--add", "--cacheinfo", `160000,${commit},assets`);
-        },
-      );
-
-      expect(result).toMatchObject({
-        ok: false,
-        diagnostics: [{ id: "TOPIK_ASSET_FILE_TYPE_UNSUPPORTED" }],
-      });
-    },
-  );
 });
 
 async function createMinimalWorktree(root: string): Promise<void> {
   await mkdir(join(root, ".git", "objects"), { recursive: true });
-  await mkdir(join(root, ".git", "refs", "heads"), { recursive: true });
+  await mkdir(join(root, ".git", "refs"), { recursive: true });
   await writeFile(join(root, ".git", "HEAD"), "ref: refs/heads/main\n");
-  await writeFile(
-    join(root, ".git", "config"),
-    "[core]\n\trepositoryformatversion = 0\n\tbare = false\n",
-  );
 }
 
 async function createGitRepository(root: string): Promise<void> {
@@ -689,11 +783,4 @@ async function createGitRepository(root: string): Promise<void> {
 
 async function git(root: string, ...args: string[]): Promise<void> {
   await execFileAsync("/usr/bin/git", ["-C", root, ...args], { encoding: "utf8" });
-}
-
-async function gitOutput(root: string, ...args: string[]): Promise<string> {
-  const result = await execFileAsync("/usr/bin/git", ["-C", root, ...args], {
-    encoding: "utf8",
-  });
-  return result.stdout;
 }

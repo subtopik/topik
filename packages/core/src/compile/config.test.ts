@@ -139,14 +139,16 @@ describe("compile config helpers", () => {
     await writeFile(join(dir, "wiki.yaml"), "id: docs\ntitle: Docs\nnavigation: [intro]\n");
     await writeFile(join(dir, "collection.yaml"), "id: guides\ntitle: Guides\n");
     await writeFile(join(dir, "intro.md"), "# Intro\n");
-    // A malformed Git executable is refused before any read, proving the option is used.
-    for (const compileSource of [compileWiki, compileGuides])
-      await expect(compileSource({ dir, gitExecutable: "relative/git" })).rejects.toThrow(
-        TypeError,
-      );
-    await expect(compileWiki({ dir, fileSafety: "portable" })).resolves.toMatchObject({
-      diagnostics: [],
-    });
+    // Without anchored traversal, "anchored" refuses every project file read.
+    const platform = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+    try {
+      for (const compileSource of [compileWiki, compileGuides])
+        await expect(compileSource({ dir, fileSafety: "anchored" })).rejects.toMatchObject({
+          reason: "platform-unsupported",
+        });
+    } finally {
+      platform.mockRestore();
+    }
   });
 
   async function expectUnsupported(action: () => Promise<unknown>, location: string) {

@@ -180,15 +180,11 @@ test("fails as compilation does on a missing manifest or an invalid configuratio
 test.each([
   ["discoverManifestSources", discoverManifestSources],
   ["listManifestDocuments", listManifestDocuments],
-])("%s honors the file safety and Git executable options", async (_name, read) => {
+])("%s honors the file safety option", async (_name, read) => {
   await write({
     ".topik.yaml": manifest([["collection", "collection.yaml"]]),
     "collection.yaml": "id: blog\ntitle: Blog\n",
   });
-  await expect(read({ dir, gitExecutable: "relative/git" })).rejects.toThrow(
-    new TypeError("gitExecutable must be an absolute path to a Git executable"),
-  );
-
   // Without anchored traversal, "anchored" refuses every project file read.
   const platform = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
   try {

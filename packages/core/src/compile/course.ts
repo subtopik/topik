@@ -51,8 +51,8 @@ export async function compileCourse(options: CompileCourseOptions): Promise<Comp
 
 export async function inspectCourse(options: CompileCourseOptions): Promise<CompileResult> {
   const memo = createContentMemo();
-  // One session shares Git repository evidence across every read of this call.
-  const session = createPortableReadSession(options.fileSafety, options.gitExecutable);
+  // One session reads each file once across this call.
+  const session = createPortableReadSession(options.fileSafety);
   const discovered = await discoverCourse(options, undefined, memo, session);
   const resources = [...standalonePersons(options.persons), ...discovered.resources];
   validateAuthors(resources, discovered.sourcePathsByResource);
@@ -92,10 +92,7 @@ export async function discoverCourse(
   options: CompileCourseOptions,
   selectedConfig?: LoadedConfig,
   memo: ContentMemo = createContentMemo(),
-  session: PortableReadSession = createPortableReadSession(
-    options.fileSafety,
-    options.gitExecutable,
-  ),
+  session: PortableReadSession = createPortableReadSession(options.fileSafety),
 ): Promise<CompileResourceDiscovery> {
   const dir = configurationDirectory(options.dir, options.configFile);
   const loaded =

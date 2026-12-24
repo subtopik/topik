@@ -362,10 +362,9 @@ under normalization or case folding. The compiler refuses:
 - protected compiler inputs;
 - unsupported media and active content;
 - files that change during inspection;
-- inside a Git checkout, files with an effective Git content filter or
-  working-tree encoding. See
-  [Inside a Git checkout](./manifest.md#inside-a-git-checkout) for what the
-  compiler needs from Git.
+- files with an effective Git content filter or working-tree encoding. See
+  [Inside a Git checkout](./manifest.md#inside-a-git-checkout) for the
+  attribute files that count.
 
 On macOS and Windows these checks run in the portable mode described in
 [Source filesystem safety](./index.md#source-filesystem-safety) unless file
@@ -444,14 +443,14 @@ a stable surface. When the reader knows why the file was refused, the error has
 a stable `reason`, the same set a
 [refused configuration read](./manifest.md#errors) reports:
 
-| `reason`                                                                       | The file                                            |
-| ------------------------------------------------------------------------------ | --------------------------------------------------- |
-| `git-lfs-pointer`                                                              | holds a Git LFS pointer in place of its content.    |
-| `git-filtered`, `git-submodule`                                                | has a Git content filter, or is inside a submodule. |
-| `symbolic-link`, `hard-linked`, `executable`, `special-file`                   | is not a plain, non-executable file with one link.  |
-| `too-large`                                                                    | exceeds the asset size limit.                       |
-| `changed-during-read`                                                          | changed while it was read.                          |
-| `git-evidence-unavailable`, `git-repository-untrusted`, `platform-unsupported` | could not be checked on this machine.               |
+| `reason`                                                     | The file                                            |
+| ------------------------------------------------------------ | --------------------------------------------------- |
+| `git-lfs-pointer`                                            | holds a Git LFS pointer in place of its content.    |
+| `git-filtered`, `git-submodule`                              | has a Git content filter, or is inside a submodule. |
+| `symbolic-link`, `hard-linked`, `executable`, `special-file` | is not a plain, non-executable file with one link.  |
+| `too-large`                                                  | exceeds the asset size limit.                       |
+| `changed-during-read`                                        | changed while it was read.                          |
+| `platform-unsupported`                                       | could not be checked on this machine.               |
 
 A damaged or unsupported media file, active content and an executable have no
 `reason`. So `reason === "git-lfs-pointer"` tells "stored in Git LFS" apart

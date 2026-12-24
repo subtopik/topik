@@ -30,6 +30,8 @@ export function codePresentationWriterExtension(): Options {
           )
         )
           language = `&#${language.charCodeAt(0)};${language.slice(1)}`;
+        // A raw leading tilde would lengthen a tilde fence, so the block would no longer close.
+        if (marker === "~" && language.startsWith("~")) language = `&#126;${language.slice(1)}`;
         const body = `${fence}${language}${language ? " " : ""}${metadata}\n${value ? `${value}\n` : ""}${fence}`;
         const scope = templated ? `{% template code %}\n${body}\n{% /template code %}` : body;
         assertSourceLimit(scope);

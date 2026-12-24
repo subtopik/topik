@@ -9,6 +9,12 @@ export function referenceLabel(node: Association): string {
   return referenceSourceLabel(node);
 }
 
+/** References the writer emitted as `[label]` alone, the only form a colon can turn into a definition. */
+const bareShortcuts = new WeakSet<object>();
+export function wasWrittenAsShortcut(node: object): boolean {
+  return bareShortcuts.has(node);
+}
+
 export function referenceWriterExtension(): NonNullable<Options["extensions"]>[number] {
   const reference: Handle = (untyped, _parent, state, info) => {
     const node = untyped as ImageReference | LinkReference;
@@ -32,6 +38,7 @@ export function referenceWriterExtension(): NonNullable<Options["extensions"]>[n
         : node.referenceType === "collapsed" || info.after === "[" || info.after === "("
           ? "[]"
           : "";
+    if (!suffix) bareShortcuts.add(node);
     return `${prefix}${text}]${suffix}`;
   };
   const linkReference: Handle = Object.assign(reference.bind(null), { peek: () => "[" });

@@ -1,5 +1,6 @@
 import { defaultHandlers, type State, type Info } from "mdast-util-to-markdown";
 import { decodeString } from "micromark-util-decode-string";
+import { wasWrittenAsShortcut } from "./reference-writer.js";
 
 /** Index of each child, built once per container instead of searched per text. */
 const indexes = new WeakMap<object, Map<unknown, number>>();
@@ -17,24 +18,61 @@ function position(
   return { index: map.get(node) ?? -1, count: children.length, children };
 }
 
+/** A heading is written in setext form, where its first line starts it, when it spans lines. */
+function spansLines(node: unknown): boolean {
+  const { type, value, children } = node as {
+    type?: string;
+    value?: unknown;
+    children?: unknown[];
+  };
+  if (type === "break") return true;
+  if (typeof value === "string" && /[\r\n]/u.test(value)) return true;
+  return children?.some(spansLines) ?? false;
+}
+
+/**
+ * Whether `[label]` followed by this written text, which starts with a colon, could read as a
+ * link definition: a destination and an optional title must fill the rest of the line. Stays on
+ * the side of escaping when a sibling continues the line.
+ */
+function couldDefine(written: string, lastOnLine: boolean): boolean {
+  const end = written.indexOf("\n");
+  const line = (end === -1 ? written : written.slice(0, end)).slice(1).replace(/^[ \t]+/u, "");
+  const open = end === -1 && !lastOnLine;
+  // The destination may follow on the next line, but not after the end of the paragraph.
+  if (!line) return end !== -1 || open;
+  const destination = /^(?:<[^<>]*>|[^\s<]\S*)/u.exec(line);
+  if (!destination) return false;
+  const rest = line.slice(destination[0].length);
+  if (!rest.trim()) return true;
+  return /^[ \t]+["'(]/u.test(rest);
+}
+
 /**
  * Whether a reference directly before this text starts a line, where a colon would make it read
  * as a definition. `[^1]: text` does so as the first child of a paragraph or heading, or the
  * first node after a hard break or a line ending, in any inline container. A link definition
- * cannot interrupt a paragraph, so a shortcut `[note]: text` does so only as the first child.
+ * cannot interrupt a paragraph, so a shortcut `[note]: /url` does so only as the first child,
+ * and only where the rest of the line could be its destination and title.
  */
-function followsLineStartReference(node: unknown, parent: { type: string } | undefined): boolean {
-  const { index, children } = position(node, parent);
+function followsLineStartReference(
+  node: unknown,
+  parent: { type: string } | undefined,
+  written: string,
+): boolean {
+  const { index, count, children } = position(node, parent);
   if (index < 1) return false;
-  const previous = children[index - 1] as { type?: string; referenceType?: string };
-  const shortcut =
-    previous.type === "linkReference" &&
-    previous.referenceType !== "full" &&
-    previous.referenceType !== "collapsed";
+  const previous = children[index - 1] as { type?: string };
+  const shortcut = previous.type === "linkReference" && wasWrittenAsShortcut(previous);
   if (previous.type !== "footnoteReference" && !shortcut) return false;
+  if (shortcut)
+    return (
+      index === 1 &&
+      (parent?.type === "paragraph" || (parent?.type === "heading" && spansLines(parent))) &&
+      couldDefine(written, index === count - 1)
+    );
   // A heading with a line ending is written in setext form, where its first line starts with it.
   if (index === 1) return parent?.type === "paragraph" || parent?.type === "heading";
-  if (shortcut) return false;
   const before = children[index - 2] as { type?: string; value?: unknown };
   return (
     before.type === "break" ||
@@ -52,8 +90,8 @@ export function boundaryWhitespaceWriterExtension() {
         info: Info,
       ): string {
         const written = writeText(node, parent, state, info);
-        // `\:` keeps the colon text; nothing else changes the line.
-        return written.startsWith(":") && followsLineStartReference(node, parent)
+        // `\\:` keeps the colon text; nothing else changes the line.
+        return written.startsWith(":") && followsLineStartReference(node, parent, written)
           ? `\\${written}`
           : written;
       },

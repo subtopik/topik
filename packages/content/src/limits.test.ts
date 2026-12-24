@@ -191,6 +191,13 @@ describe("content resource boundaries", () => {
       "x\n" + "2. ".repeat(50_000) + "x\n" + "\n".repeat(200_000) + "Text.",
     ],
     ["spaces inside a heading with an ID", "# a" + " ".repeat(200_000) + "b {% #id %}\n"],
+    ["wildcard generics in a list", "- Field: List<? extends Number>\n".repeat(4_000)],
+    [
+      "link punctuation in table cells",
+      "| Pattern | Meaning |\n| --- | --- |\n" + "| ]( | Separator |\n".repeat(4_000),
+    ],
+    ["unclosed titles in table cells", "| Pattern |\n| --- |\n" + "| [a](b (c |\n".repeat(4_000)],
+    ["thematic breaks in CRLF list items", "- Item\r\n  * * *\r\n".repeat(4_200)],
     ["links with parenthesized titles", "[a](b (a title)) ".repeat(4_000)],
   ])("admits %s in linear time", (_label, source) => {
     const started = performance.now();
@@ -200,10 +207,13 @@ describe("content resource boundaries", () => {
   });
 
   test("still charges containers after fenced code", () => {
-    const source = "```\n- a\n```\n\n" + "- a\n  - b\n".repeat(12_000);
+    // Few enough items to stay below the tree node limit, which has the same ID.
+    const source = "```\n- a\n```\n\n" + "- a\n  - b\n".repeat(3_500);
     expect(parseDocument(source)).toMatchObject({
       ok: false,
-      diagnostics: [{ id: "topik-content-limit" }],
+      diagnostics: [
+        { id: "topik-content-limit", message: expect.stringContaining("parser step limit") },
+      ],
     });
   });
 

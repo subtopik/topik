@@ -1,4 +1,4 @@
-import type { Code, Extension, TokenizeContext, Tokenizer } from "micromark-util-types";
+import type { Code, Extension, State, TokenizeContext, Tokenizer } from "micromark-util-types";
 import { CONTENT_LIMITS, ContentLimitError } from "./limits.js";
 
 /** Events a construct starting at a guarded break can add on its own line. */
@@ -28,17 +28,10 @@ const FOOTNOTE_MARKER = /^ {0,3}\[\^[^\]\s]{1,999}\]:[ \t]?/u;
 const THEMATIC_BREAK = /^ {0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$/u;
 const startsItem = (text: string) => ITEM_MARKER.test(text) && !THEMATIC_BREAK.test(text);
 
-/** One-based line access into the normalized (LF) source. */
+/** One-based line access into the source. */
 function sourceLines(source: string) {
-  const starts = [0];
-  for (let index = source.indexOf("\n"); index !== -1; index = source.indexOf("\n", index + 1))
-    starts.push(index + 1);
-  return {
-    text: (line: number) =>
-      line < 1 || line > starts.length
-        ? ""
-        : source.slice(starts[line - 1], line < starts.length ? starts[line] - 1 : source.length),
-  };
+  const lines = source.split(/\r\n?|\n/);
+  return { text: (line: number) => lines[line - 1] ?? "" };
 }
 
 const leadingSpaces = (text: string) => text.length - text.trimStart().length;
@@ -90,7 +83,7 @@ function containerModel() {
     return rest;
   };
   return {
-    /** A line of fenced code or block HTML, where no container opens, closes or is lazy. */
+    /** A line of fenced code, block HTML or frontmatter, where no container opens, closes or is lazy. */
     concrete() {
       paragraph = 0;
     },
@@ -213,12 +206,13 @@ function lowerBound(values: readonly number[], offset: number): number {
   return low;
 }
 
-// What ends each construct whose scan is charged; a match that starts with `\` is an escape.
-const ANGLE = />/g;
-const COMMENT_CLOSER = /-->/g;
-const INSTRUCTION_CLOSER = /\?>/g;
-const CDATA_CLOSER = /\]\]>/g;
-const TITLE_CLOSER = /\\[^]|\)/g;
+/** What ends the inline HTML at `offset` that is not a tag; `undefined` for anything else. */
+function htmlCloser(source: string, offset: number): string | undefined {
+  if (source.startsWith("<?", offset)) return "?>";
+  if (source.startsWith("<!--", offset)) return "-->";
+  if (source.startsWith("<![CDATA[", offset)) return "]]>";
+  return /^<![A-Za-z]/.test(source.slice(offset, offset + 3)) ? ">" : undefined;
+}
 
 /**
  * End of an inline HTML tag at `offset`, whose quoted values may hold `>`. Outside a value a `<`
@@ -241,7 +235,6 @@ function tagEnd(source: string, offset: number, limit: number): number {
 function sourceIndex(source: string) {
   let lineEndings: number[] | undefined;
   let terminators: number[] | undefined;
-  const closers = new Map<RegExp, number[]>();
   let codeRuns: Map<number, number[]> | undefined;
 
   function lines() {
@@ -273,17 +266,6 @@ function sourceIndex(source: string) {
     paragraphEnd(offset: number): number {
       lines();
       return terminators![lowerBound(terminators!, offset + 1)] ?? source.length;
-    },
-    /** End of the first `closer` at or after `offset`, or of the source. */
-    closerEnd(closer: RegExp, offset: number): number {
-      let ends = closers.get(closer);
-      if (!ends) {
-        ends = [];
-        for (const match of source.matchAll(closer))
-          if (match[0][0] !== "\\") ends.push(match.index + match[0].length);
-        closers.set(closer, ends);
-      }
-      return ends[lowerBound(ends, offset + 1)] ?? source.length;
     },
     /** A code span can only close at the next maximal backtick run of the same size. */
     codeSpanEnd(offset: number, size: number): number {
@@ -362,7 +344,29 @@ export function parserLimitSyntax(source: string): Extension {
         `Content exceeds the parser step limit of ${CONTENT_LIMITS.parserSteps}`,
       );
   };
-  const guard: Tokenizer = function (_effects, _ok, nok) {
+  const guard: Tokenizer = function (effects, _ok, nok) {
+    /**
+     * Read up to `closer` or the end of this text, charging each character, and then decline.
+     * micromark rewinds and lets the construct make the same scan. Only the tokenizer knows
+     * where the text ends: a list item or a table cell ends it without a blank line.
+     */
+    const scan = (closer: string, skip: number, escapes: boolean): State => {
+      let matched = 0;
+      let escaped = false;
+      const next: State = (code) => {
+        if (code === null || matched === closer.length) return nok(code);
+        spend(SCAN_WEIGHT);
+        if (skip > 0) skip--;
+        else if (escaped) escaped = false;
+        else if (escapes && code === 92) escaped = true;
+        else if (code === closer.charCodeAt(matched)) matched++;
+        // `--->` and `]]]>` still close: a repeated first character keeps the partial match.
+        else if (matched !== closer.length - 1 || code !== closer.charCodeAt(0)) matched = 0;
+        effects.consume(code);
+        return next;
+      };
+      return next;
+    };
     return (code) => {
       const offset = this.now().offset;
       const context = tokenizerOf(this);
@@ -408,6 +412,7 @@ export function parserLimitSyntax(source: string): Extension {
       )
         state.merges++;
       let end = offset;
+      let scanning: State | undefined;
       if (code === 96) {
         // Code payloads remain opaque: only the attempt's scan is charged.
         let size = 1;
@@ -416,21 +421,13 @@ export function parserLimitSyntax(source: string): Extension {
         spend(SCAN_WEIGHT * (end - offset));
       } else if (code === 60) {
         const limit = index.paragraphEnd(offset);
-        const next = source.charCodeAt(offset + 1);
-        if (next === 33 || next === 63) {
-          // Declarations, comments, CDATA and instructions scan to their own closer or, without
-          // one, to the end of the paragraph, whatever is in between.
-          const closer =
-            next === 63
-              ? INSTRUCTION_CLOSER
-              : source.startsWith("--", offset + 2)
-                ? COMMENT_CLOSER
-                : source.startsWith("[CDATA[", offset + 2)
-                  ? CDATA_CLOSER
-                  : ANGLE;
-          end = Math.min(index.closerEnd(closer, offset + 2), limit);
-          spend(SCAN_WEIGHT * (end - offset));
-        } else end = tagEnd(source, offset, limit);
+        const closer = htmlCloser(source, offset);
+        if (closer === undefined) end = tagEnd(source, offset, limit);
+        else {
+          end = limit;
+          // `<!-->` is a complete comment, so its closer may start right after `<!`.
+          scanning = scan(closer, 2, false);
+        }
       } else if (code === 93) {
         const starts = this._labelStarts;
         let open = starts ? starts.length - 1 : -1;
@@ -456,7 +453,7 @@ export function parserLimitSyntax(source: string): Extension {
           // Resource titles may span lines up to the end of the paragraph. A quoted title ends at
           // the quote that opens the next one, but `(` does not end a parenthesized title.
           end = index.paragraphEnd(offset);
-          spend(SCAN_WEIGHT * (Math.min(index.closerEnd(TITLE_CLOSER, offset), end) - offset));
+          if (open >= 0) scanning = scan(")", 0, true);
         } else end = offset + REFERENCE_EXTENT;
       } else if (code === 42 || code === 95 || code === 126) {
         const previous = this.previous;
@@ -480,7 +477,10 @@ export function parserLimitSyntax(source: string): Extension {
         spend(target - state.charged);
         state.charged = target;
       }
-      return nok(code);
+      if (!scanning) return nok(code);
+      // Characters are consumed inside a token; declining discards it.
+      effects.enter("data");
+      return scanning(code);
     };
   };
   const containerGuard: Tokenizer = function (_effects, _ok, nok) {
@@ -530,7 +530,8 @@ export function parserLimitSyntax(source: string): Extension {
       const current = this.now().line;
       while (seen < current - 1) {
         const line = ++seen;
-        // micromark looks for containers on every line except inside fenced code and block HTML.
+        // micromark looks for containers on every line except inside
+        // fenced code, block HTML and frontmatter.
         if (line !== checked) {
           model.concrete();
           continue;

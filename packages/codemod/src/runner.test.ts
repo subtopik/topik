@@ -37,6 +37,26 @@ describe("runMintlify", () => {
     expect(existing).toBe("# Existing\n");
   });
 
+  test("keeps both pages when two would be renamed to the same file", async (context) => {
+    const pages = { "page.mdX": "# First\n", "page.mdx": "# Second\n" };
+    for (const [name, content] of Object.entries(pages)) await writeFile(join(dir, name), content);
+    // A case-insensitive file system cannot hold both names.
+    if ((await readdir(dir)).length === 1) return context.skip();
+
+    const summary = await runMintlify({ dir, dryRun: false, keepExtension: false });
+    expect(summary.filesChanged).toBe(1);
+    const [kept] = summary.files.filter((file) => file.error !== undefined);
+    const [renamed] = summary.files.filter((file) => file.changed);
+    expect(kept.error).toBe(`Skipping rename: ${renamed.relativePath} is also renamed to page.md`);
+    expect((await readdir(dir)).sort()).toEqual([kept.relativePath, "page.md"].sort());
+    const contents = await Promise.all(
+      [renamed.newRelativePath!, kept.relativePath].map((name) =>
+        readFile(join(dir, name), "utf8"),
+      ),
+    );
+    expect(contents.sort()).toEqual(Object.values(pages));
+  });
+
   test("captures per-file errors without aborting the run", async () => {
     await writeFile(join(dir, "good.mdx"), "<Note>ok</Note>\n");
     await writeFile(join(dir, "blocked.mdx"), "<Note>x</Note>\n");

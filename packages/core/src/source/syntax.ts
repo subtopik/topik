@@ -182,7 +182,8 @@ export function inspectSourceSyntax(raw: string, json = false) {
   const document = parseDocument(raw, {
     schema: "core",
     strict: true,
-    uniqueKeys: true,
+    // Both parsers above reject duplicate keys, without comparing each key with all others.
+    uniqueKeys: false,
     keepSourceTokens: true,
   });
   if (document.errors.length || document.warnings.length || !isMap(document.contents))

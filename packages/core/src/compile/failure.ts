@@ -53,6 +53,7 @@ const KIND_BY_ID: Record<PublicCompileErrorId, CompileFailureKind> = {
   "file-outside-compilation-root": "content",
   "frontmatter-invalid": "content",
   "document-encoding-invalid": "content",
+  "document-too-large": "content",
   "guide-name-invalid": "content",
   "guide-duplicate": "content",
   // The catalogue of reference targets is supplied by the calling program, not the author.

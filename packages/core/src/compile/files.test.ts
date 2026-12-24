@@ -1,5 +1,6 @@
 import { constants } from "node:fs";
 import {
+  appendFile,
   chmod,
   lstat,
   mkdir,
@@ -10,6 +11,7 @@ import {
   rename,
   rm,
   symlink,
+  truncate,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -17,6 +19,7 @@ import { basename, join, relative } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
 import {
   assertRegularFileWithinRoot,
+  DOCUMENT_MAX_BYTES,
   mapWithConcurrency,
   readRegularFileWithinRoot,
 } from "./files";
@@ -404,3 +407,43 @@ test.for(platforms)(
     });
   },
 );
+
+test("refuses a document over the size limit without reading it", async () => {
+  const path = join(root, "pages/large.md");
+  await writeFile(path, "# Large\n");
+  await truncate(path, DOCUMENT_MAX_BYTES);
+  expect(await readRegularFileWithinRoot(path, root)).toHaveLength(DOCUMENT_MAX_BYTES);
+  // Sparse, so it takes no disk space; reading it would fail differently.
+  await truncate(path, 3 * 1024 ** 3);
+  await expect(readRegularFileWithinRoot(path, root)).rejects.toMatchObject({
+    id: "document-too-large",
+    location: "pages/large.md",
+  });
+  await writeFile(join(root, "wiki.yaml"), "id: tw\ntitle: Wiki\nnavigation:\n  - pages/large\n");
+  await expect(compileWiki({ dir: root })).rejects.toMatchObject({
+    id: "document-too-large",
+    location: "pages/large.md",
+  });
+});
+
+test.each([
+  ["reads all of a document that grows", 100_000, true],
+  ["stops reading a document that grows past the limit", DOCUMENT_MAX_BYTES, false],
+])("%s after its size was read", async (_case, added, accepted) => {
+  const path = join(root, "pages/intro.md");
+  const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+  vi.mocked(open).mockImplementation(async (...args) => {
+    const handle = await actual.open(...args);
+    const read = handle.read.bind(handle) as (...values: unknown[]) => Promise<unknown>;
+    let grown = false;
+    handle.read = (async (...values: unknown[]) => {
+      if (!grown) await appendFile(path, "x".repeat(added));
+      grown = true;
+      return read(...values);
+    }) as typeof handle.read;
+    return handle;
+  });
+  const reading = readRegularFileWithinRoot(path, root, "utf8");
+  if (accepted) expect(await reading).toBe(`# Contained\n${"x".repeat(added)}`);
+  else await expect(reading).rejects.toMatchObject({ id: "document-too-large" });
+});

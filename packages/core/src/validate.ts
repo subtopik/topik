@@ -10,6 +10,11 @@ import wikiPageV1Schema from "@topik/schema/wiki-page/v1.json" with { type: "jso
 import { validateTopikContent } from "@topik/content";
 import { validateAssetValue } from "./assets/asset";
 import { isResourceName } from "./resource-names";
+import {
+  exceedsWikiNavigationDepth,
+  WIKI_NAVIGATION_DEPTH_MESSAGE,
+  WIKI_NAVIGATION_MAX_DEPTH,
+} from "./wiki-navigation-depth";
 import type { TopikAssetDiagnosticId } from "./assets/diagnostics";
 
 // Report every schema violation in a resource, not only the first one.
@@ -144,6 +149,20 @@ export function validateResources(resources: readonly unknown[]): ValidationResu
         resource: getResourceLabel(resource),
         path: "/apiVersion",
         message: `Unsupported ${resource.type} apiVersion: ${resource.apiVersion}`,
+      });
+      continue;
+    }
+
+    // The validator recurses into navigation, so its depth is checked first.
+    if (
+      resource.type === "Wiki" &&
+      exceedsWikiNavigationDepth(ownValue(ownRecord(resource, "spec") ?? {}, "navigation"))
+    ) {
+      errors.push({
+        id: "resource-invalid",
+        resource: getResourceLabel(resource),
+        path: "/spec/navigation",
+        message: WIKI_NAVIGATION_DEPTH_MESSAGE,
       });
       continue;
     }
@@ -340,7 +359,8 @@ export function validateResourceGraph(resources: readonly unknown[]): ResourceGr
 
 /**
  * Call `visit` with the JSON pointer and page name of each page entry in a navigation tree.
- * An array that contains itself (a circular YAML alias) is entered once per path.
+ * An array that contains itself (a circular YAML alias) is entered once per path. Lists below the
+ * depth limit are skipped; `validateResources` reports that navigation.
  */
 function visitWikiNavigationPages(
   nodes: readonly unknown[],
@@ -348,7 +368,7 @@ function visitWikiNavigationPages(
   visit: (path: string, page: string) => void,
   active = new Set<readonly unknown[]>(),
 ): void {
-  if (active.has(nodes)) return;
+  if (active.has(nodes) || active.size > WIKI_NAVIGATION_MAX_DEPTH) return;
   active.add(nodes);
   nodes.forEach((node, position) => {
     if (!isRecord(node) || Array.isArray(node)) return;

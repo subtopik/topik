@@ -557,3 +557,51 @@ describe("validateResourceContent", () => {
     expect(result.errors[0]?.message).toMatch(/^line 3: /u);
   });
 });
+
+describe("Wiki navigation depth", () => {
+  const nested = (levels: number) => {
+    let node: unknown = { type: "page", title: "Start", path: "start", page: "start" };
+    for (let level = 0; level < levels; level++)
+      node = { type: "group", title: "Group", children: [node] };
+    return {
+      apiVersion: "v1",
+      type: "Wiki",
+      name: "docs",
+      spec: { title: "Docs", navigation: [node] },
+    };
+  };
+  const depthError = {
+    id: "resource-invalid",
+    resource: "Wiki/docs",
+    path: "/spec/navigation",
+    message: "Navigation must not nest more than 32 levels",
+  };
+
+  test("accepts 32 levels and reports more as an error", () => {
+    expect(validateResources([nested(32)]).errors).not.toContainEqual(depthError);
+    for (const levels of [33, 20_000])
+      expect(validateResources([nested(levels)])).toEqual({ valid: false, errors: [depthError] });
+  });
+
+  test("reports navigation that contains itself or shares lists", () => {
+    const circular: unknown[] = [];
+    circular.push({ type: "group", title: "Group", children: circular });
+    let shared: unknown[] = [];
+    for (let level = 0; level < 60; level++)
+      shared = [1, 2].map(() => ({ type: "group", title: "Group", children: shared }));
+    for (const navigation of [circular, shared]) {
+      const wiki = {
+        apiVersion: "v1",
+        type: "Wiki",
+        name: "docs",
+        spec: { title: "D", navigation },
+      };
+      expect(validateResources([wiki])).toEqual({ valid: false, errors: [depthError] });
+    }
+  });
+
+  test("checks references down to the limit and does not overflow below it", () => {
+    expect(validateResourceGraph([nested(32)]).errors).toHaveLength(1);
+    expect(validateResourceGraph([nested(20_000)]).errors).toEqual([]);
+  });
+});

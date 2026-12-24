@@ -132,6 +132,16 @@ describe("content resource boundaries", () => {
     ["undefined full references", "[a][b]".repeat(16_666)],
     ["unclosed resources", "[a](".repeat(25_000)],
     ["nested images", "![".repeat(100_000) + "a" + "](b)".repeat(100_000)],
+    ["unclosed declarations", "x " + "<!A ".repeat(12_500)],
+    ["unclosed comments", "x " + "<!--a> ".repeat(12_500)],
+    ["unclosed processing instructions", "x " + "<?a> ".repeat(12_500)],
+    ["unclosed CDATA sections", "x " + "<![CDATA[a> ".repeat(12_500)],
+    [
+      "emphasis before a multi-line quoted attribute",
+      "*a* ".repeat(1_000) + '<a b=">' + "a\n".repeat(100_000) + '">',
+    ],
+    ["unclosed link titles", "[a](b (c ".repeat(2_000) + "word ".repeat(80_000)],
+    ["escaped link title ends", "[a](b (c \\) ".repeat(2_000) + "word ".repeat(80_000)],
     ["deep inline tags", "{% badge %}".repeat(8_000) + "x" + "{% /badge %}".repeat(8_000)],
     // micromark copies the whole document event list each time container exits move back.
     ["lazy quote lines", "> a\nb\n".repeat(20_000)],
@@ -167,6 +177,34 @@ describe("content resource boundaries", () => {
     ]) {
       expect(parseDocument(source).ok).toBe(true);
     }
+  });
+
+  test.each([
+    ["list markers in a code line", "```\n" + "- ".repeat(100_000) + "x\n```\n\nText."],
+    [
+      "blank code lines after list markers",
+      "```\n" + "1. ".repeat(50_000) + "x\n" + "\n".repeat(200_000) + "```\n\nText.",
+    ],
+    ["nested lists in code", "```yaml\n" + "- a\n  - b\n".repeat(12_000) + "```\n\nText."],
+    [
+      "list markers in a paragraph",
+      "x\n" + "2. ".repeat(50_000) + "x\n" + "\n".repeat(200_000) + "Text.",
+    ],
+    ["spaces inside a heading with an ID", "# a" + " ".repeat(200_000) + "b {% #id %}\n"],
+    ["links with parenthesized titles", "[a](b (a title)) ".repeat(4_000)],
+  ])("admits %s in linear time", (_label, source) => {
+    const started = performance.now();
+    const result = parseDocument(source);
+    expect(result.ok ? [] : result.diagnostics).toEqual([]);
+    expect(performance.now() - started).toBeLessThan(5_000);
+  });
+
+  test("still charges containers after fenced code", () => {
+    const source = "```\n- a\n```\n\n" + "- a\n  - b\n".repeat(12_000);
+    expect(parseDocument(source)).toMatchObject({
+      ok: false,
+      diagnostics: [{ id: "topik-content-limit" }],
+    });
   });
 
   const sentence =

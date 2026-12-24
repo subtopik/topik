@@ -7,8 +7,8 @@ const CONSTRUCT_EVENTS = 64;
 const LINE_EVENTS = 8;
 /** Events a resolved delimiter match adds (sequence, text and group tokens). */
 const MATCH_EVENTS = 8;
-/** Code-span scanning advances one state per character, unlike event walks and splices. */
-const CODE_SCAN_WEIGHT = 16;
+/** Scanning code spans, inline HTML and link titles advances one state per character, unlike event walks and splices. */
+const SCAN_WEIGHT = 16;
 /** Label resolution copies and re-resolves the label's events: at most a few per character. */
 const LABEL_WEIGHT = 32;
 /** Reference labels are at most 999 characters, plus their brackets. */
@@ -61,7 +61,9 @@ function containerModel() {
   /** Lines of the paragraph a lazy line would continue; 0 after a blank line or a block. */
   let paragraph = 0;
   const open = (rest: string, column: number) => {
-    for (;;) {
+    // Markers that are only text, such as `2. 2. 2.` inside a paragraph, would grow the model
+    // without limit. Real containers this deep are refused by the depth limit.
+    while (stack.length < CONTENT_LIMITS.treeDepth) {
       const quote = QUOTE_MARKER.exec(rest);
       if (quote) {
         stack.push({ quote: true });
@@ -85,8 +87,13 @@ function containerModel() {
       stack.push({ quote: false, content: column });
       rest = rest.slice(item[0].length);
     }
+    return rest;
   };
   return {
+    /** A line of fenced code or block HTML, where no container opens, closes or is lazy. */
+    concrete() {
+      paragraph = 0;
+    },
     line(authored: string, lazy: boolean): { rewrite: boolean; walk: number } {
       // Tabs advance to the next multiple of four columns, as CommonMark counts indentation.
       const text = authored.includes("\t") ? expandTabs(authored) : authored;
@@ -206,11 +213,35 @@ function lowerBound(values: readonly number[], offset: number): number {
   return low;
 }
 
+// What ends each construct whose scan is charged; a match that starts with `\` is an escape.
+const ANGLE = />/g;
+const COMMENT_CLOSER = /-->/g;
+const INSTRUCTION_CLOSER = /\?>/g;
+const CDATA_CLOSER = /\]\]>/g;
+const TITLE_CLOSER = /\\[^]|\)/g;
+
+/**
+ * End of an inline HTML tag at `offset`, whose quoted values may hold `>`. Outside a value a `<`
+ * ends the attempt, so at most three attempts read the same character and none is charged.
+ */
+function tagEnd(source: string, offset: number, limit: number): number {
+  let quote = 0;
+  for (let index = offset + 1; index < limit; index++) {
+    const code = source.charCodeAt(index);
+    if (quote) {
+      if (code === quote) quote = 0;
+    } else if (code === 34 || code === 39) quote = code;
+    else if (code === 60) return index;
+    else if (code === 62) return index + 1;
+  }
+  return limit;
+}
+
 /** Source positions the guard consults, built once per document on first use. */
 function sourceIndex(source: string) {
   let lineEndings: number[] | undefined;
   let terminators: number[] | undefined;
-  let closingAngles: number[] | undefined;
+  const closers = new Map<RegExp, number[]>();
   let codeRuns: Map<number, number[]> | undefined;
 
   function lines() {
@@ -243,14 +274,16 @@ function sourceIndex(source: string) {
       lines();
       return terminators![lowerBound(terminators!, offset + 1)] ?? source.length;
     },
-    /** Inline HTML and angle-bracket autolinks always end at a `>`. */
-    closingAngle(offset: number): number {
-      if (!closingAngles) {
-        closingAngles = [];
-        for (let index = source.indexOf(">"); index >= 0; index = source.indexOf(">", index + 1))
-          closingAngles.push(index);
+    /** End of the first `closer` at or after `offset`, or of the source. */
+    closerEnd(closer: RegExp, offset: number): number {
+      let ends = closers.get(closer);
+      if (!ends) {
+        ends = [];
+        for (const match of source.matchAll(closer))
+          if (match[0][0] !== "\\") ends.push(match.index + match[0].length);
+        closers.set(closer, ends);
       }
-      return (closingAngles[lowerBound(closingAngles, offset)] ?? source.length) + 1;
+      return ends[lowerBound(ends, offset + 1)] ?? source.length;
     },
     /** A code span can only close at the next maximal backtick run of the same size. */
     codeSpanEnd(offset: number, size: number): number {
@@ -291,7 +324,8 @@ interface ContainerCheckpoint {
  * - Attention and strikethrough resolution walk back from every possible
  *   closing delimiter run and splice the event list on each match, so every
  *   closer costs up to the final number of events in its paragraph.
- * - A code-span attempt scans to its closing run or the end of the paragraph.
+ * - A code-span attempt scans to its closing run or the end of the paragraph, and so do
+ *   inline HTML other than tags and a parenthesized link title.
  * - A label end serializes the label back to its unbalanced opening bracket.
  * - The GFM footnote tokenizer walks back from every label end to the latest
  *   label, link or image token, then may serialize from a balanced `![`.
@@ -379,9 +413,24 @@ export function parserLimitSyntax(source: string): Extension {
         let size = 1;
         while (source.charCodeAt(offset + size) === 96) size++;
         end = Math.min(index.codeSpanEnd(offset, size), index.paragraphEnd(offset));
-        spend(CODE_SCAN_WEIGHT * (end - offset));
+        spend(SCAN_WEIGHT * (end - offset));
       } else if (code === 60) {
-        end = Math.min(index.closingAngle(offset), index.paragraphEnd(offset));
+        const limit = index.paragraphEnd(offset);
+        const next = source.charCodeAt(offset + 1);
+        if (next === 33 || next === 63) {
+          // Declarations, comments, CDATA and instructions scan to their own closer or, without
+          // one, to the end of the paragraph, whatever is in between.
+          const closer =
+            next === 63
+              ? INSTRUCTION_CLOSER
+              : source.startsWith("--", offset + 2)
+                ? COMMENT_CLOSER
+                : source.startsWith("[CDATA[", offset + 2)
+                  ? CDATA_CLOSER
+                  : ANGLE;
+          end = Math.min(index.closerEnd(closer, offset + 2), limit);
+          spend(SCAN_WEIGHT * (end - offset));
+        } else end = tagEnd(source, offset, limit);
       } else if (code === 93) {
         const starts = this._labelStarts;
         let open = starts ? starts.length - 1 : -1;
@@ -403,11 +452,12 @@ export function parserLimitSyntax(source: string): Extension {
         const token = events[stop]?.[1];
         if (token?.type === "labelImage" && token._balanced)
           spend(SERIALIZE_WEIGHT * (offset - token.end.offset));
-        // Resource titles may span lines up to the end of the paragraph.
-        end =
-          source.charCodeAt(offset + 1) === 40
-            ? index.paragraphEnd(offset)
-            : offset + REFERENCE_EXTENT;
+        if (source.charCodeAt(offset + 1) === 40) {
+          // Resource titles may span lines up to the end of the paragraph. A quoted title ends at
+          // the quote that opens the next one, but `(` does not end a parenthesized title.
+          end = index.paragraphEnd(offset);
+          spend(SCAN_WEIGHT * (Math.min(index.closerEnd(TITLE_CLOSER, offset), end) - offset));
+        } else end = offset + REFERENCE_EXTENT;
       } else if (code === 42 || code === 95 || code === 126) {
         const previous = this.previous;
         let close = !whitespace(previous);
@@ -474,17 +524,24 @@ export function parserLimitSyntax(source: string): Extension {
   const lines = sourceLines(source);
   const model = containerModel();
   let seen = 0;
+  let checked = 0;
   const lazyGuard: Tokenizer = function (_effects, _ok, nok) {
     return (code) => {
       const current = this.now().line;
       while (seen < current - 1) {
         const line = ++seen;
+        // micromark looks for containers on every line except inside fenced code and block HTML.
+        if (line !== checked) {
+          model.concrete();
+          continue;
+        }
         const lazy = Boolean(this.parser.lazy[line]);
         const step = model.line(lines.text(line), lazy);
         // A lazy line the model cannot place may rewrite the event list: charge it as one.
         if (step.rewrite || (lazy && !step.walk)) spend(this.events.length);
         else if (step.walk) spend(LINE_EVENTS * step.walk);
       }
+      checked = current;
       return nok(code);
     };
   };

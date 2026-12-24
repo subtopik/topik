@@ -5,6 +5,7 @@ import {
   mkdtemp,
   readdir,
   readFile,
+  rename,
   rm,
   stat,
   symlink,
@@ -132,6 +133,20 @@ describe("format command", () => {
         "basics/setup.md",
         "drafts.md",
       ]);
+    });
+
+    test("fails on a symlinked manifest and leaves other Markdown alone", async () => {
+      const readme = "# Readme\n\n- one\n* two\n";
+      await writeFile(join(dir, "README.md"), readme);
+      await rename(join(dir, ".topik.yaml"), join(dir, "manifest.yaml"));
+      await symlink(join(dir, "manifest.yaml"), join(dir, ".topik.yaml"));
+
+      await expect(runFormat(dir, { check: false, fileSafety: "portable" })).rejects.toMatchObject({
+        reason: "symbolic-link",
+      });
+
+      expect(await readFile(join(dir, "README.md"), "utf8")).toBe(readme);
+      expect(log).toEqual([]);
     });
 
     test("fails with the project error when a configuration is invalid", async () => {

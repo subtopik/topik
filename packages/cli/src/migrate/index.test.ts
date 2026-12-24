@@ -79,6 +79,15 @@ describe("migrate command", () => {
     expect(await migrateProject(dir)).toBe("unchanged");
   });
 
+  // Windows has no execute permission bits.
+  test.skipIf(process.platform === "win32")("keeps the mode of an executable file", async () => {
+    await writeFile(agents, `${OLD_SECTION}\n`);
+    await chmod(agents, 0o755);
+
+    expect(await migrateProject(dir)).toBe("updated");
+    expect((await stat(agents)).mode & 0o777).toBe(0o755);
+  });
+
   test.each([
     ["no markers", "# House rules\n"],
     ["a start marker without an end", `${AGENT_INSTRUCTIONS_START_MARKER}\nold\n`],

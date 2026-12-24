@@ -92,6 +92,9 @@ async function readResourceFile(path: string): Promise<unknown[]> {
 
 const RESOURCE_EXTENSIONS = new Set([".json", ".jsonl", ".yaml", ".yml"]);
 
+/** Files read at once, so a large tree stays below the open-file limit. */
+const FILE_READ_CONCURRENCY = 32;
+
 /** A parsed resource and the target-relative file it was read from. */
 export interface LoadedResource {
   file: string;
@@ -177,14 +180,17 @@ export async function loadLocatedResources(path: string): Promise<LoadedResource
   }
   files.sort((left, right) => Buffer.compare(Buffer.from(left), Buffer.from(right)));
 
-  const results = await Promise.all(
-    files.map((file) =>
-      readLocatedResourceFile(join(path, ...file.split("/")), file).then(
+  const results: ({ resources: LoadedResource[] } | { unreadable: UnreadableResourceFile })[] = [];
+  const pending = files.entries();
+  const readPending = async (): Promise<void> => {
+    for (const [index, file] of pending) {
+      results[index] = await readLocatedResourceFile(join(path, ...file.split("/")), file).then(
         (resources) => ({ resources }),
         (error: unknown) => ({ unreadable: { file, error } }),
-      ),
-    ),
-  );
+      );
+    }
+  };
+  await Promise.all(Array.from({ length: FILE_READ_CONCURRENCY }, readPending));
   return {
     resources: results.flatMap((result) => ("resources" in result ? result.resources : [])),
     unreadable: results.flatMap((result) => ("unreadable" in result ? [result.unreadable] : [])),

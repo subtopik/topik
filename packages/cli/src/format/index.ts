@@ -63,9 +63,10 @@ export async function discoverFormatTargets(
   }));
 }
 
+/** Any `.topik.yaml` entry counts: reading the project refuses a link or other non-file. */
 async function isProjectDirectory(directory: string): Promise<boolean> {
   const manifest = await lstat(join(directory, TOPIK_MANIFEST_FILENAME)).catch(() => undefined);
-  return manifest?.isFile() === true;
+  return manifest !== undefined;
 }
 
 function isMarkdownFile(path: string): boolean {
@@ -194,11 +195,10 @@ export async function replaceFile(
     if (!sameBytes(await readNoFollow(file), expected)) return false;
 
     temporary = join(parent, `.${name}.topik-format-${randomUUID()}`);
-    const output = await open(temporary, CREATE_FLAGS, before.mode & 0o666);
+    const output = await open(temporary, CREATE_FLAGS, before.mode & 0o777);
     try {
-      // The creation mode is filtered by the umask; restore the original read/write bits.
-      // Execute bits never apply: the reader refuses executable files.
-      await output.chmod(before.mode & 0o666);
+      // The creation mode is filtered by the umask; restore the original bits.
+      await output.chmod(before.mode & 0o777);
       await output.writeFile(next);
       await output.sync();
     } finally {

@@ -73,6 +73,9 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   };
 });
 
+/** The real platform, which a simulated one hides during a test. */
+const HOST_PLATFORM = process.platform;
+
 /**
  * The portable reader runs natively on macOS and Windows (see the compiler-portability
  * workflow). On Linux both platforms are simulated over the host filesystem.
@@ -331,13 +334,22 @@ describe.each(PLATFORMS)("portable reads on %s", (platform) => {
 
     await writeFile(attributes, "*.psd filter=lfs\n");
     afterOpen.path = attributes;
+    let swapped = false;
     afterOpen.action = async () => {
-      await rename(project, join(root, "previous"));
+      try {
+        await rename(project, join(root, "previous"));
+      } catch (error) {
+        // Windows does not rename a directory while the reader holds a file in it open.
+        if (HOST_PLATFORM !== "win32") throw error;
+        return;
+      }
+      swapped = true;
       await mkdir(project);
       await writeFile(join(project, "hero.png"), "next");
     };
     const replaced = await readPortableAssetFile({ root: project, path: "hero.png" });
-    expect(replaced.ok).toBe(false);
+    expect(swapped || HOST_PLATFORM === "win32").toBe(true);
+    expect(replaced.ok).toBe(!swapped);
   });
 
   test("refuses a read when repository metadata cannot be read", async () => {

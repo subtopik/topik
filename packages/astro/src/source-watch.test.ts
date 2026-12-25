@@ -142,6 +142,53 @@ test.each(["guides", "wiki"] as const)(
   },
 );
 
+test.each([
+  ["guides", "collection.yaml", "id: docs\ntitle: Docs\n"],
+  ["wiki", "wiki.yaml", "id: docs\ntitle: Docs\nnavigation: [intro]\n"],
+] as const)("%s fails to load without its configuration", async (kind, config, source) => {
+  const load = (path: string) => {
+    const loader =
+      kind === "guides"
+        ? topikGuidesLoader({ ...options(), dir: path })
+        : topikWikiLoader({ ...options(), dir: path });
+    const ctx = context();
+    return { ctx, loader, loaded: loader.load(ctx.value) };
+  };
+  await mkdir(join(dir, "empty"));
+  // A missing directory, an empty one, and one with Markdown but no configuration.
+  for (const path of [join(dir, "missing"), join(dir, "empty"), dir])
+    await expect(load(path).loaded).rejects.toThrow(`No ${config} found in ${path}.`);
+
+  await writeFile(join(dir, config), source);
+  const { ctx, loader, loaded } = load(dir);
+  await loaded;
+  await expectTitle(ctx, "Before");
+
+  await rm(join(dir, config));
+  changed(config, "unlink");
+  await vi.waitFor(() =>
+    expect(ctx.error).toHaveBeenCalledWith(expect.stringContaining(`No ${config} found in`)),
+  );
+  expect(ctx.entries.size).toBe(0);
+  expect(loader.getAssets()).toEqual([]);
+
+  await writeFile(join(dir, config), source);
+  changed(config, "add");
+  await expectTitle(ctx, "Before");
+  expect(loader.getAssets()).toHaveLength(1);
+});
+
+test("a configured source without documents loads no entries", async () => {
+  await mkdir(join(dir, "empty"));
+  await writeFile(join(dir, "empty/collection.yml"), "id: docs\ntitle: Docs\n");
+  await writeFile(join(dir, "empty/wiki.yml"), "id: docs\ntitle: Docs\n");
+  for (const create of [topikGuidesLoader, topikWikiLoader]) {
+    const ctx = context();
+    await create({ ...options(), dir: join(dir, "empty") }).load(ctx.value);
+    expect(ctx.entries.size).toBe(0);
+  }
+});
+
 test("an in-flight compilation never publishes a superseded source snapshot", async () => {
   await writeFile(join(dir, "collection.yaml"), "id: docs\ntitle: Docs\n");
   const loader = topikGuidesLoader(options());

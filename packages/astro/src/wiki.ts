@@ -3,7 +3,7 @@ import { compileWiki, resolveWikiNavigation, type AssetCompilationOptions } from
 import type { Wiki, WikiNavNode } from "@topik/schema/wiki/v1";
 import type { WikiPage } from "@topik/schema/wiki-page/v1";
 import type { LoaderContext } from "astro/loaders";
-import { loadTopikSource } from "./source-watch";
+import { loadTopikSource, missingSourceConfigError } from "./source-watch";
 import {
   compileTopikAssetLoader,
   requireTopikLoaderName,
@@ -59,7 +59,12 @@ export function topikWikiLoader(options: TopikWikiOptions): TopikAssetLoader & {
           resolvedDir,
           context,
           enhanced.snapshot,
-          () => compileTopikAssetLoader(enhanced.loader),
+          async () => {
+            const compiled = await compileTopikAssetLoader(enhanced.loader);
+            if (!compiled.resources.some((resource) => resource.type === "Wiki"))
+              throw missingSourceConfigError(resolvedDir, "wiki.yaml");
+            return compiled;
+          },
           (compiled) => {
             const pageResources = compiled.resources.filter(
               (resource): resource is WikiPage => resource.type === "WikiPage",

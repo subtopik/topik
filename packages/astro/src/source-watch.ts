@@ -4,6 +4,13 @@ import { isTopikWatchIgnoredName, type AssetCompilationResult } from "@topik/cor
 import type { LoaderContext } from "astro/loaders";
 import type { TopikAssetSnapshotControl } from "./assets";
 
+/** A directory without a configuration compiles to nothing, which would publish an empty site. */
+export function missingSourceConfigError(root: string, config: string): Error {
+  return new Error(
+    `No ${config} found in ${root}. Check the loader's "dir": a relative path resolves from the working directory.`,
+  );
+}
+
 /** Keep content entries and their Asset payloads on the same completed compilation. */
 export async function loadTopikSource(
   root: string,

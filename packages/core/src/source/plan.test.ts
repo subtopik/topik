@@ -364,7 +364,7 @@ test("fresh non-Markdown application links remain distinct from dotted Guide sou
   desired.find(
     (resource): resource is Guide => resource.type === "Guide" && resource.name === "intro",
   )!.spec.content.value =
-    "# Intro\n\n[Application](./api.json)\n[Guide](./api.json.md?view=full#api)\n";
+    "# Intro\n\n[Application](/api.json)\n[Guide](./api.json.md?view=full#api)\n";
   const result = await planSourceUpdates({
     project,
     expectedTreeDigest: project.treeDigest,
@@ -378,7 +378,7 @@ test("fresh non-Markdown application links remain distinct from dotted Guide sou
   const intro = result.plan.candidate.compilation.resources.find(
     (resource): resource is Guide => resource.type === "Guide" && resource.name === "intro",
   )!;
-  expect(intro.spec.content.value).toContain("[Application](./api.json)");
+  expect(intro.spec.content.value).toContain("[Application](/api.json)");
   expect(intro.spec.content.value).toContain("[Guide](ref://guide/api-guide?view=full#api)");
   expect(
     decodeSource(

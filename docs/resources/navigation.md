@@ -197,9 +197,11 @@ Root links can also name public routes:
   Only when no exact route exists do these Wiki URLs alias `/` and `/section`.
 - A config page with `slug: index` declares its containing route (the root `/` at
   the top level); `slug: index/index` declares `/index`.
-- External URLs are external. Guide application URLs such as `/account/settings/`
-  are browser URLs when they do not name a local folder. An explicit relative
-  folder link such as `./missing/` requires a landing.
+- External URLs are external. In a Guide, a root URL such as `/account/settings/`
+  is an application URL when it does not name a local folder, because Guides
+  declare no routes. A Wiki or Course page must link to a declared route.
+- A relative target such as `./missing` or `./missing/` must exist, for links and
+  cards on every page.
 
 Queries and fragments do not affect folder selection. They are copied to the
 landing page's reference, and known headings are validated on that page. Cards use

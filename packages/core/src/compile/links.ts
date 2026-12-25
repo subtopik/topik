@@ -399,13 +399,8 @@ export async function compileResourceLinksInSession(
         replacements.set(navigationReferenceKey(link), { reference, status });
         continue;
       }
-      // Guides retain application URL links, while Markdown source links must be declared.
-      if (
-        resource.type === "Guide" &&
-        !markdown &&
-        (!folderSpelling || (link.href.startsWith("/") && path !== undefined))
-      )
-        continue;
+      // Guides declare no routes, so a root-relative URL can name an application page.
+      if (resource.type === "Guide" && !markdown && link.href.startsWith("/")) continue;
       if (!markdown && path !== undefined && link.kind === "link") {
         if (await hasNonPageFile(path)) continue;
       }

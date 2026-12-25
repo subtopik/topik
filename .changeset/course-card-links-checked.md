@@ -2,4 +2,9 @@
 "@topik/core": patch
 ---
 
-A card on a Course page whose `href` names no declared page reports `link-page-not-found`, as a card on a Wiki page does. It was previously accepted, and the source path stayed in the compiled output. This includes root-relative application URLs and downloads: link to those with a full URL or a Markdown download link, or set the link policy to `warning` or `off`.
+Missing link targets that compiled without a diagnostic now report `link-page-not-found`:
+
+- a card on a Course page whose `href` names no declared page, including root-relative application URLs and downloads
+- a relative link or card in a Guide without a Markdown extension, such as `./missing` or `./missing.pdf`
+
+Guides still accept root-relative application URLs such as `/account`.

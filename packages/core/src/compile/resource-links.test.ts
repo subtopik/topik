@@ -516,6 +516,33 @@ test("a non-Markdown download and app route do not resolve to a similarly named 
   expect(result.payloads).toHaveLength(1);
 });
 
+test("a Guide checks relative targets and leaves root-relative application URLs alone", async () => {
+  const blocks = (hrefs: string[]) =>
+    hrefs.flatMap((href) => [`[Target](${href})`, `{% card title="Target" href="${href}" /%}`]);
+  const compileIntro = async (hrefs: string[]) =>
+    compileGuides({
+      dir: await fixture({
+        "collection.yaml": guideConfig,
+        "intro.md": `# Introduction\n\n${blocks(hrefs).join("\n\n")}\n`,
+        // A missing `./api.json` is not this page.
+        "api.json.md": "---\nid: api-guide\nslug: api-reference\n---\n# API Reference\n",
+      }),
+      validation: { links: "warning" },
+    });
+
+  const missing = ["./missing", "missing", "./missing/", "./missing.md", "./api.json"];
+  const refused = await compileIntro(missing);
+  expect(refused.diagnostics.map(({ id }) => id)).toEqual(
+    blocks(missing).map(() => "link-page-not-found"),
+  );
+  expect(refused.references).toEqual([]);
+
+  const application = ["/account", "/account/settings/", "/api.json", "/search?q=topik"];
+  const accepted = await compileIntro(application);
+  expect(accepted.diagnostics).toEqual([]);
+  expect(accepted.references).toEqual([]);
+});
+
 test("a Wiki file download does not fall back to a dotted source alias", async () => {
   const dir = await fixture({
     "wiki.yaml":

@@ -324,12 +324,7 @@ function convert(
       break;
     }
     if (next.kind === "unclosed") {
-      warn(
-        warnings,
-        source,
-        next.start,
-        `Unterminated <${source[next.start + 1] === "/" ? "/" : ""}${next.name}> tag cannot be converted safely; source kept`,
-      );
+      warn(warnings, source, next.start, unterminatedMessage(source, next));
       return kept();
     }
 
@@ -500,7 +495,12 @@ function dedentBodies(
   for (let cursor = bodyStart; ;) {
     const tag = findNextTag(source, cursor, protectedRanges);
     if (tag == null) break;
-    if (tag.kind === "unclosed") return unchanged;
+    if (tag.kind === "unclosed") {
+      // Outside a component, the conversion decides whether this is indented code.
+      if (stack.length === 0) break;
+      // Inside one, Markdown could read the undedented tag as code and hide it.
+      return { warning: { offset: tag.start, message: unterminatedMessage(source, tag) } };
+    }
     cursor = tag.end;
     // Leave unsupported or container-nested source to the conversion's warnings.
     if (UNSUPPORTED_TAGS.has(tag.name)) return unchanged;
@@ -751,6 +751,11 @@ function findNextTag(
     return { start: i, end: tagEnd + 1, kind, name, rawAttrs, attrsStart };
   }
   return null;
+}
+
+function unterminatedMessage(source: string, tag: FoundTag): string {
+  const slash = source[tag.start + 1] === "/" ? "/" : "";
+  return `Unterminated <${slash}${tag.name}> tag cannot be converted safely; source kept`;
 }
 
 function findTagEnd(source: string, from: number): number {

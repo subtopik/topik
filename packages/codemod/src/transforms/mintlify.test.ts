@@ -1173,4 +1173,40 @@ describe("unterminated tag headers", () => {
       expect.objectContaining({ line, column: 1, message: expect.stringContaining(message) }),
     ]);
   });
+  test.each([
+    [
+      "opening tag in nested components",
+      '<Tabs>\n  <Tab title="a">\n    <Note title="oops\n  </Tab>\n</Tabs>\n',
+      3,
+      "Unterminated <Note> tag cannot be converted safely; source kept",
+    ],
+    [
+      "opening tag",
+      '<Note>\n    <Tip title="oops\n</Note>\n',
+      2,
+      "Unterminated <Tip> tag cannot be converted safely; source kept",
+    ],
+    [
+      "closing tag",
+      "<Note>\n    <Tip>\n    x\n    </Tip\n",
+      4,
+      "Unterminated </Tip> tag cannot be converted safely; source kept",
+    ],
+  ])("warns on an indented %s inside a component", (_name, source, line, message) => {
+    for (const mdx of [false, true])
+      expect(transformMintlify(source, { mdx })).toEqual({
+        content: source,
+        changed: false,
+        warnings: [{ line, column: 5, message }],
+      });
+  });
+
+  test("still dedents bodies before an unterminated tag shown as indented code", () => {
+    const sample = '\n    <Tip title="oops\n';
+    expect(transformMintlify(`<Note>\n    Body\n</Note>\n${sample}`)).toEqual({
+      content: `{% callout variant="info" %}\nBody\n{% /callout %}\n${sample}`,
+      changed: true,
+      warnings: [],
+    });
+  });
 });

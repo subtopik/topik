@@ -56,6 +56,14 @@ describe("Astro development Asset delivery", () => {
     }
   }, 20_000);
 
+  test("serves assets under a non-ASCII deployment base", async () => {
+    const root = await createFixture("/döcs");
+    const path = `${encodeURI("/döcs/")}blobs/${digest(PNG_BYTES)}`;
+    // Astro's own development router does not match pages under a non-ASCII base.
+    const server = await startDevelopmentServer(root, { pathname: path });
+    await expectAssetResponse(server, path, PNG_BYTES, "image/png");
+  }, 20_000);
+
   test("bounds stalled and aborted development exchanges", async () => {
     const server = createHttpServer((req, res) => {
       if (req.url === "/stalled") return;

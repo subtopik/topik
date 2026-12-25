@@ -84,8 +84,9 @@ const navigation = await wikiLoader.getNavigation();
 Local images and downloads referenced from Markdown compile to `asset:<name>`
 references in entry bodies. Each loader exposes its current compiled snapshot:
 
-- `loader.resolveAsset(name)` returns the payload URL (`<base>blobs/<sha256>`),
-  or `undefined` for a name the compilation did not emit.
+- `loader.resolveAsset(name)` returns the payload URL (`<base>blobs/<sha256>`,
+  with the base percent-encoded), or `undefined` for a name the compilation did
+  not emit.
 - `loader.getAssets()` returns the compiled Asset descriptors.
 
 The integration serves payloads from memory in development and in server output.

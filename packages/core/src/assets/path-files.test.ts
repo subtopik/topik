@@ -471,6 +471,73 @@ describe("descriptor-anchored filesystem reads", () => {
     ).toMatchObject({ ok: false });
   });
 
+  test("scopes isolated roots to the active async context across concurrent and nested calls", async () => {
+    const repository = await mkdtemp(join(tmpdir(), "topik-isolated-scope-"));
+    roots.push(repository);
+    await createMinimalWorktree(repository);
+    await writeFile(join(repository, ".gitattributes"), "*.bin filter=lfs\n");
+    const scratchA = join(repository, "scratch-a");
+    const scratchB = join(repository, "scratch-b");
+    await mkdir(scratchA, { recursive: true });
+    await mkdir(scratchB, { recursive: true });
+    await writeFile(join(scratchA, "file.bin"), "bytes");
+    await writeFile(join(scratchB, "file.bin"), "bytes");
+
+    let releaseFirst!: () => void;
+    const firstEntered = new Promise<void>((resolveEntered) => {
+      releaseFirst = resolveEntered;
+    });
+    let allowFirstExit!: () => void;
+    const firstExitGate = new Promise<void>((resolveExit) => {
+      allowFirstExit = resolveExit;
+    });
+
+    // An active isolated scope must not bypass Git checks for an unrelated concurrent reader.
+    const isolatedRead = withIsolatedSourceRoot(scratchA, async () => {
+      releaseFirst();
+      await firstExitGate;
+      return await readPortableAssetFile({ root: scratchA, path: "file.bin" });
+    });
+    await firstEntered;
+    const outsideRead = await readPortableAssetFile({ root: scratchA, path: "file.bin" });
+    allowFirstExit();
+    expect(outsideRead).toMatchObject({ ok: false });
+    expect(await isolatedRead).toMatchObject({ ok: true });
+
+    // Two overlapping scopes on the same root must not clear each other on exit.
+    let signalSecondEntered!: () => void;
+    const secondEntered = new Promise<void>((resolveEntered) => {
+      signalSecondEntered = resolveEntered;
+    });
+    let allowSecondRead!: () => void;
+    const secondReadGate = new Promise<void>((resolveRead) => {
+      allowSecondRead = resolveRead;
+    });
+    const overlappingSecond = withIsolatedSourceRoot(scratchA, async () => {
+      signalSecondEntered();
+      await secondReadGate;
+      return await readPortableAssetFile({ root: scratchA, path: "file.bin" });
+    });
+    await secondEntered;
+    expect(
+      await withIsolatedSourceRoot(scratchA, () =>
+        readPortableAssetFile({ root: scratchA, path: "file.bin" }),
+      ),
+    ).toMatchObject({ ok: true });
+    allowSecondRead();
+    expect(await overlappingSecond).toMatchObject({ ok: true });
+
+    // Nested scopes preserve the outer isolated root alongside the inner one.
+    expect(
+      await withIsolatedSourceRoot(scratchA, () =>
+        withIsolatedSourceRoot(scratchB, async () => ({
+          a: await readPortableAssetFile({ root: scratchA, path: "file.bin" }),
+          b: await readPortableAssetFile({ root: scratchB, path: "file.bin" }),
+        })),
+      ),
+    ).toMatchObject({ a: { ok: true }, b: { ok: true } });
+  });
+
   describe("attributes above the root", () => {
     /** A repository with its root in `site/docs`, and `read` for a file in that root. */
     async function nestedRoot() {

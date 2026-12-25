@@ -7,6 +7,7 @@ import {
 import {
   CompileError,
   extractMarkdownTitle,
+  formatContentDiagnostics,
   hasCompileErrors,
   isErrorDiagnostic,
   parseMarkdownFrontmatter,
@@ -29,6 +30,12 @@ describe("compile error diagnostics", () => {
   test.each(["warning", "info", "debug"] as const)("does not treat %s as an error", (level) => {
     expect(isErrorDiagnostic(diagnostic(level))).toBe(false);
     expect(hasCompileErrors([diagnostic(level)])).toBe(false);
+  });
+
+  test("formats a malformed level as the error it is sanitized to", () => {
+    expect(formatContentDiagnostics([diagnostic("fatal" as never)])).toBe(
+      "content error test: Content validation failed.",
+    );
   });
 
   test.each(unsafeDiagnosticFiles)(

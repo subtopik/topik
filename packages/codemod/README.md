@@ -53,6 +53,9 @@ The codemod renames `.mdx` files to `.md` and updates the links to them. Pass
   rename them.
 - A file whose `.md` name is already taken is not renamed, and the codemod
   reports an error for it.
+- When two files would get the same name, such as `guide.mdx` and `guide.mdX`,
+  only the one with the lowercase `x` is renamed. The other keeps its name, and
+  the codemod reports an error for it.
 
 ### Save the changes as a patch
 

@@ -67,6 +67,10 @@ export async function runMintlify(options: RunOptions): Promise<RunSummary> {
   const write = !options.dryRun && !options.diff;
   const files: FileResult[] = [];
   const plans: FilePlan[] = [];
+  /** The page that is renamed to each new path. */
+  const destinations = new Map<string, FilePlan>();
+  /** Pages that keep their name because another page is renamed to the same path. */
+  const collisions = new Map<FilePlan, FilePlan>();
   const notices: string[] = [];
   const staging: string[] = [];
   const symlinks: string[] = [];
@@ -114,7 +118,16 @@ export async function runMintlify(options: RunOptions): Promise<RunSummary> {
         if (await pathExists(destination)) {
           result.error = `Skipping rename: destination ${relative(root, destination)} already exists`;
         } else {
-          plan.destination = destination;
+          // `guide.mdX` and `guide.mdx` both become `guide.md`. The compiler reads only the
+          // lowercase spelling, so rename that one, whichever the directory lists first.
+          const claimed = destinations.get(destination);
+          const [renamed, kept] = claimed && path.endsWith("X") ? [claimed, plan] : [plan, claimed];
+          renamed.destination = destination;
+          destinations.set(destination, renamed);
+          if (kept) {
+            kept.destination = kept.path;
+            collisions.set(kept, renamed);
+          }
         }
       }
     } catch (error) {
@@ -151,7 +164,7 @@ export async function runMintlify(options: RunOptions): Promise<RunSummary> {
       // An untouched source may link to any candidate, and its links cannot be
       // rewritten, so renaming any page could break them. Keep extensions across
       // the run, while still applying independent, supported component conversions.
-      let kept = 0;
+      let kept = collisions.size;
       for (const plan of plans) {
         if (plan.destination === plan.path) continue;
         plan.destination = plan.path;
@@ -162,6 +175,8 @@ export async function runMintlify(options: RunOptions): Promise<RunSummary> {
       );
     } else {
       for (const [plan, content] of rewritten) plan.content = content;
+      for (const [kept, renamed] of collisions)
+        kept.result.error = `Skipping rename: ${renamed.result.relativePath} is also renamed to ${relative(root, renamed.destination)}`;
     }
   }
 

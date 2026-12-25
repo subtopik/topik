@@ -88,30 +88,28 @@ export function lintJsonReport(
   diagnostics: readonly TopikContentDiagnostic[],
   failures: readonly LintFailure[] = [],
 ): LintJsonReport {
+  const sanitized = diagnostics.map(sanitizeTopikContentDiagnostic);
   const failed = failures.flatMap(failureDiagnostics);
   return {
     diagnostics: [
-      ...diagnostics.map((diagnostic) => {
-        const safe = sanitizeTopikContentDiagnostic(diagnostic);
-        return {
-          ...(safe.file === undefined ? {} : { file: safe.file }),
-          ...(safe.lines.length > 0 ? { line: safe.lines[0] } : {}),
-          lines: [...safe.lines],
-          ...(safe.column === undefined ? {} : { column: safe.column }),
-          id: safe.id,
-          severity: safe.level,
-          message: safe.message,
-          ...(safe.tag === undefined ? {} : { tag: safe.tag }),
-          ...(safe.attribute === undefined ? {} : { attribute: safe.attribute }),
-          ...(safe.option === undefined ? {} : { option: safe.option }),
-          ...(safe.variable === undefined ? {} : { variable: safe.variable }),
-          ...(safe.expected === undefined ? {} : { expected: [...safe.expected] }),
-        };
-      }),
+      ...sanitized.map((safe) => ({
+        ...(safe.file === undefined ? {} : { file: safe.file }),
+        ...(safe.lines.length > 0 ? { line: safe.lines[0] } : {}),
+        lines: [...safe.lines],
+        ...(safe.column === undefined ? {} : { column: safe.column }),
+        id: safe.id,
+        severity: safe.level,
+        message: safe.message,
+        ...(safe.tag === undefined ? {} : { tag: safe.tag }),
+        ...(safe.attribute === undefined ? {} : { attribute: safe.attribute }),
+        ...(safe.option === undefined ? {} : { option: safe.option }),
+        ...(safe.variable === undefined ? {} : { variable: safe.variable }),
+        ...(safe.expected === undefined ? {} : { expected: [...safe.expected] }),
+      })),
       ...failed,
     ],
-    errors: diagnostics.filter(isErrorDiagnostic).length + failed.length,
-    warnings: diagnostics.filter((diagnostic) => diagnostic.level === "warning").length,
+    errors: sanitized.filter(isErrorDiagnostic).length + failed.length,
+    warnings: sanitized.filter((diagnostic) => diagnostic.level === "warning").length,
   };
 }
 

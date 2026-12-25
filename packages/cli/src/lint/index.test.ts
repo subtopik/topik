@@ -257,4 +257,18 @@ describe("lint command", () => {
       { lines: [], id: "parse-error", severity: "error", message: "Content could not be parsed." },
     ]);
   });
+
+  test("lintJsonReport counts a malformed level as the error it reports", () => {
+    expect(
+      lintJsonReport([
+        {
+          id: "parse-error",
+          type: "document",
+          level: "fatal" as never,
+          message: "",
+          lines: [],
+        },
+      ]),
+    ).toMatchObject({ diagnostics: [{ severity: "error" }], errors: 1, warnings: 0 });
+  });
 });

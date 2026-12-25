@@ -1,10 +1,10 @@
 import { validateTopikContent } from "@topik/content";
-import { describe, expect, test } from "vite-plus/test";
+import { describe, expect, test, vi } from "vite-plus/test";
 import {
   allAmbiguousDiagnosticFiles as ambiguousDiagnosticFiles,
   unsafeDiagnosticFiles,
 } from "../../content/src/test-fixtures/diagnostic-files";
-import { formatDiagnostic, formatPreviewDiagnostic } from "./diagnostics";
+import { formatDiagnostic, formatPreviewDiagnostic, printDiagnostics } from "./diagnostics";
 
 describe("CLI diagnostic serialization", () => {
   test("does not print malformed external reference text", () => {
@@ -62,6 +62,30 @@ describe("CLI diagnostic serialization", () => {
         file: "intro.md",
       }),
     ).toBe("intro.md:2:7 error link-page-not-found: Internal link target page was not found.");
+  });
+
+  test("prints a malformed level to the stream of the level it shows", () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      printDiagnostics([
+        {
+          id: "parse-error",
+          type: "document",
+          level: "fatal" as never,
+          message: "",
+          lines: [],
+        },
+      ]);
+
+      expect(error.mock.calls).toEqual([
+        ["content error parse-error: Content could not be parsed."],
+      ]);
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      error.mockRestore();
+      warn.mockRestore();
+    }
   });
 
   test("prints a preview diagnostic like a compile diagnostic", () => {

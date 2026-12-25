@@ -152,9 +152,9 @@ export function extractMarkdownTitle(
 
 export function formatContentDiagnostics(diagnostics: TopikContentDiagnostic[]): string {
   return diagnostics
+    .map(sanitizeTopikContentDiagnostic)
     .filter(isErrorDiagnostic)
-    .map((diagnostic) => {
-      const sanitized = sanitizeTopikContentDiagnostic(diagnostic);
+    .map((sanitized) => {
       const file = sanitized.file ?? "content";
       const location = sanitized.lines.length > 0 ? `:${sanitized.lines.join(",")}` : "";
       return `${file}${location} ${sanitized.level} ${sanitized.id}: ${sanitized.message}`;

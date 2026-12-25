@@ -27,7 +27,7 @@ export function formatDiagnostic(diagnostic: TopikContentDiagnostic): string {
 }
 
 export function printDiagnostics(diagnostics: TopikContentDiagnostic[]): void {
-  for (const diagnostic of diagnostics) {
+  for (const diagnostic of diagnostics.map(sanitizeTopikContentDiagnostic)) {
     const output = formatDiagnostic(diagnostic);
     if (diagnostic.level === "error" || diagnostic.level === "critical") {
       console.error(output);

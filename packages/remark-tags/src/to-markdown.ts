@@ -84,9 +84,7 @@ function plainCodeTemplateNode(node: TagCodeTemplateNode): boolean {
 }
 
 function headerLength(value: string, metadata = false): number {
-  let length = value.length;
-  if (metadata && value.startsWith(" ")) length += 5;
-  if (metadata && value.length > 1 && value.endsWith(" ")) length += 5;
+  let length = value.length + (metadata && value.startsWith(" ") ? 5 : 0);
   for (let index = 0; index < value.length; index++) {
     const char = value[index];
     if (char === "&" || char === "\t") length += 4;
@@ -105,11 +103,9 @@ function headerSource(value: string, metadata = false): string {
   const chunks: string[] = [];
   let start = 0;
   for (let index = 0; index < value.length; index++) {
-    // Keep decoded leading and trailing spaces from being trimmed as fence separators.
+    // Keep decoded leading spaces separate from the language/meta separator.
     const escaped =
-      metadata && value[index] === " " && (index === 0 || index === value.length - 1)
-        ? "&#x20;"
-        : escapes[value[index]];
+      metadata && index === 0 && value[index] === " " ? "&#x20;" : escapes[value[index]];
     if (!escaped) continue;
     chunks.push(value.slice(start, index), escaped);
     start = index + 1;

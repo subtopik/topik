@@ -1,9 +1,14 @@
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, test } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { runMintlify } from "./runner";
 import { analyzeTopikContent } from "@topik/content";
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return { ...actual, readdir: vi.fn(actual.readdir) };
+});
 
 describe("runMintlify", () => {
   let dir: string;
@@ -37,24 +42,51 @@ describe("runMintlify", () => {
     expect(existing).toBe("# Existing\n");
   });
 
-  test("keeps both pages when two would be renamed to the same file", async (context) => {
+  describe("two pages that would be renamed to the same file", () => {
     const pages = { "page.mdX": "# First\n", "page.mdx": "# Second\n" };
-    for (const [name, content] of Object.entries(pages)) await writeFile(join(dir, name), content);
-    // A case-insensitive file system cannot hold both names.
-    if ((await readdir(dir)).length === 1) return context.skip();
 
-    const summary = await runMintlify({ dir, dryRun: false, keepExtension: false });
-    expect(summary.filesChanged).toBe(1);
-    const [kept] = summary.files.filter((file) => file.error !== undefined);
-    const [renamed] = summary.files.filter((file) => file.changed);
-    expect(kept.error).toBe(`Skipping rename: ${renamed.relativePath} is also renamed to page.md`);
-    expect((await readdir(dir)).sort()).toEqual([kept.relativePath, "page.md"].sort());
-    const contents = await Promise.all(
-      [renamed.newRelativePath!, kept.relativePath].map((name) =>
-        readFile(join(dir, name), "utf8"),
-      ),
-    );
-    expect(contents.sort()).toEqual(Object.values(pages));
+    beforeEach(async (context) => {
+      for (const [name, content] of Object.entries(pages))
+        await writeFile(join(dir, name), content);
+      // A case-insensitive file system cannot hold both names.
+      if ((await readdir(dir)).length === 1) context.skip();
+    });
+
+    test.each([
+      ["page.mdX", "page.mdx"],
+      ["page.mdx", "page.mdX"],
+    ])("renames only the lowercase one when %s is read before %s", async (...order) => {
+      const entries = await readdir(dir, { withFileTypes: true });
+      vi.mocked(readdir).mockResolvedValueOnce(
+        order.map((name) => entries.find((entry) => entry.name === name)!) as never,
+      );
+
+      const summary = await runMintlify({ dir, dryRun: false, keepExtension: false });
+      expect(summary.files.map((file) => file.relativePath)).toEqual(order);
+      expect(summary.filesChanged).toBe(1);
+      const file = (name: string) => summary.files.find((file) => file.relativePath === name)!;
+      expect(file("page.mdx")).toMatchObject({ changed: true, newRelativePath: "page.md" });
+      expect(file("page.mdx").error).toBeUndefined();
+      expect(file("page.mdX")).toMatchObject({
+        changed: false,
+        error: "Skipping rename: page.mdx is also renamed to page.md",
+      });
+      expect((await readdir(dir)).sort()).toEqual(["page.md", "page.mdX"]);
+      expect(await readFile(join(dir, "page.md"), "utf8")).toBe(pages["page.mdx"]);
+      expect(await readFile(join(dir, "page.mdX"), "utf8")).toBe(pages["page.mdX"]);
+    });
+
+    test("reports no collision when the run keeps every extension", async () => {
+      await writeFile(join(dir, "z.mdx"), "export const a = 1\n");
+
+      const summary = await runMintlify({ dir, dryRun: false, keepExtension: false });
+      expect(summary.filesChanged).toBe(0);
+      expect(summary.files.filter((file) => file.error !== undefined)).toEqual([]);
+      expect(summary.notices).toEqual([
+        expect.stringMatching(/^Kept .mdx extensions on 2 file\(s\)/),
+      ]);
+      expect((await readdir(dir)).sort()).toEqual(["page.mdX", "page.mdx", "z.mdx"]);
+    });
   });
 
   test("captures per-file errors without aborting the run", async () => {

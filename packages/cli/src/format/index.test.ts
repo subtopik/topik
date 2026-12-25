@@ -5,6 +5,7 @@ import {
   mkdtemp,
   readdir,
   readFile,
+  rename,
   rm,
   stat,
   symlink,
@@ -16,6 +17,30 @@ import { formatTopikContent } from "@topik/content";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { PORTABLE_READS_NOTICE } from "../file-safety";
 import { discoverFormatTargets, replaceFile, runFormat } from "./index";
+
+/** Runs once, right after `replaceFile` has written and closed its temporary file. */
+const temporaryFile = vi.hoisted(() => ({
+  onClosed: undefined as (() => Promise<void>) | undefined,
+}));
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const original = await importOriginal<typeof import("node:fs/promises")>();
+  const open: typeof original.open = async (path, flags, mode) => {
+    const handle = await original.open(path, flags, mode);
+    const onClosed = temporaryFile.onClosed;
+    if (onClosed !== undefined && String(path).includes(".topik-format-")) {
+      temporaryFile.onClosed = undefined;
+      const close = handle.close.bind(handle);
+      // Windows cannot move a directory that holds an open file, so wait for the close.
+      handle.close = async () => {
+        await close();
+        await onClosed();
+      };
+    }
+    return handle;
+  };
+  return { ...original, open };
+});
 
 const UNFORMATTED = "# Title\n\n- one\n* two\n";
 const FORMATTED = "# Title\n\n- one\n\n* two\n";
@@ -40,6 +65,7 @@ describe("format command", () => {
   });
 
   afterEach(async () => {
+    temporaryFile.onClosed = undefined;
     vi.restoreAllMocks();
     await rm(dir, { recursive: true, force: true });
   });
@@ -321,12 +347,49 @@ describe("format command", () => {
       ).resolves.toBe(true);
       expect(await readFile(join(dir, "nested", "inner", "page.md"), "utf8")).toBe(FORMATTED);
 
-      // Parent-traversal segments are refused before touching the filesystem.
+      // Parent-traversal segments are refused even when they lead to a replaceable file.
+      await writeFile(join(dir, "outside.md"), expected);
       await expect(
-        replaceFile({ root: dir, path: "../outside.md", label: "../outside.md" }, expected, next, {
-          anchored: false,
-        }),
+        replaceFile(
+          { root: join(dir, "real"), path: "../outside.md", label: "../outside.md" },
+          expected,
+          next,
+          { anchored: false },
+        ),
       ).resolves.toBe(false);
+      expect(await readFile(join(dir, "outside.md"), "utf8")).toBe(UNFORMATTED);
+    } finally {
+      await rm(outside, { recursive: true, force: true });
+    }
+  });
+
+  test("portable replaceFile rejects a directory swapped for a link after the temporary file is written", async () => {
+    const outside = await mkdtemp(join(tmpdir(), "topik-cli-format-outside-"));
+    try {
+      const moved = join(outside, "moved");
+      await mkdir(join(dir, "a", "b"), { recursive: true });
+      await writeFile(join(dir, "a", "b", "page.md"), UNFORMATTED);
+
+      // The link leads to the same file, so comparing its identity alone cannot detect the swap.
+      const swap = vi.fn(async () => {
+        await rename(join(dir, "a"), moved);
+        await symlink(moved, join(dir, "a"), process.platform === "win32" ? "junction" : "dir");
+      });
+      temporaryFile.onClosed = swap;
+
+      const replaced = await replaceFile(
+        { root: dir, path: "a/b/page.md", label: "a/b/page.md" },
+        Buffer.from(UNFORMATTED, "utf8"),
+        Buffer.from(FORMATTED, "utf8"),
+        { anchored: false },
+      );
+
+      // Without a completed swap, the refusal would prove nothing.
+      expect(swap).toHaveBeenCalledOnce();
+      await expect(swap.mock.results[0]?.value).resolves.toBeUndefined();
+      expect(replaced).toBe(false);
+      expect(await readFile(join(moved, "b", "page.md"), "utf8")).toBe(UNFORMATTED);
+      expect(await readdir(join(moved, "b"))).toEqual(["page.md"]);
     } finally {
       await rm(outside, { recursive: true, force: true });
     }

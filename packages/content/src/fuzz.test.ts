@@ -127,6 +127,28 @@ describe("round trips", () => {
   );
 
   test(
+    "an unclosed leading --- reads as any other thematic break",
+    () => {
+      fc.assert(
+        fc.property(source, (text) => {
+          // A later fence closes the block and makes it frontmatter.
+          if (/^---[ \t]*$/mu.test(text)) return;
+          const opened = `---\n\n${text}`;
+          const expected = tree(`***\n\n${text}`);
+          if (Array.isArray(expected)) return;
+          expect(tree(opened)).toEqual(expected);
+          const formatted = formatTopikContent(opened, { config });
+          if (knownWriteFailure(opened, formatted)) return;
+          expect(formatted.ok ? [] : formatted.diagnostics).toEqual([]);
+          if (formatted.ok) expect(tree(formatted.formatted)).toEqual(expected);
+        }),
+        parameters(150),
+      );
+    },
+    timeout(60_000),
+  );
+
+  test(
     "valid documents are formattable without configuration",
     () => {
       fc.assert(

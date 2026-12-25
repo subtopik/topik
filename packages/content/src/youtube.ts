@@ -7,6 +7,8 @@ export interface TopikYouTubeVideo {
 }
 
 const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/u;
+/** Embed names shaped like a video ID that play a playlist or a channel's live stream instead. */
+const RESERVED_IDS = new Set(["videoseries", "live_stream"]);
 const WATCH_HOSTS = new Set(["youtube.com", "www.youtube.com", "m.youtube.com"]);
 const PATH_PREFIXES = ["/embed/", "/shorts/", "/live/"];
 
@@ -27,6 +29,18 @@ function parseStart(value: string | null): number | undefined {
  * time comes from the `t` or `start` parameter.
  */
 export function parseTopikYouTubeUrl(source: string): TopikYouTubeVideo | undefined {
+  return parseYouTubeUrl(source, false);
+}
+
+/**
+ * Whether a URL names a YouTube video or one of the reserved embeds, a playlist or a channel's
+ * live stream. None of them is a file a browser plays.
+ */
+export function isTopikYouTubePlayerUrl(source: string): boolean {
+  return parseYouTubeUrl(source, true) !== undefined;
+}
+
+function parseYouTubeUrl(source: string, reserved: boolean): TopikYouTubeVideo | undefined {
   if (source.trim() !== source || hasControlCharacters(source) || !/^https:\/\//i.test(source))
     return undefined;
   let url: URL;
@@ -46,7 +60,7 @@ export function parseTopikYouTubeUrl(source: string): TopikYouTubeVideo | undefi
   }
   if (id === undefined) return undefined;
   if (id.endsWith("/")) id = id.slice(0, -1);
-  if (!VIDEO_ID.test(id)) return undefined;
+  if (!VIDEO_ID.test(id) || (!reserved && RESERVED_IDS.has(id))) return undefined;
   const start = parseStart(url.searchParams.get("t") ?? url.searchParams.get("start"));
   return start === undefined ? { id } : { id, start };
 }

@@ -4,7 +4,9 @@ import {
   parseDocument,
   rewriteTopikAssetOccurrences,
   sameDocumentMeaning,
+  validateDocument,
   writeDocument,
+  type ContentDocument,
 } from "./index.js";
 import { formatDocument } from "./markdown.js";
 import { parse, withoutPositions } from "./test-helpers.js";
@@ -118,4 +120,18 @@ test("merges adjacent text nodes while retaining an explicit empty title", () =>
     ok: true,
     document: { children: [{ children: [{ title: "", children: [{ value: "Read" }] }] }] },
   });
+});
+
+test("writes a code node whose language or metadata is an empty string", () => {
+  for (const [header, expected] of [
+    [{ lang: "" }, "```\nx\n```\n"],
+    [{ lang: "js", meta: "" }, "```js\nx\n```\n"],
+  ] as const) {
+    const document = {
+      type: "root",
+      children: [{ type: "code", value: "x", ...header }],
+    } as ContentDocument;
+    expect(validateDocument(document)).toEqual([]);
+    expect(writeDocument(document)).toBe(expected);
+  }
 });

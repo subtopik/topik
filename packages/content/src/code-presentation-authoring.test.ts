@@ -18,6 +18,23 @@ function parsed(source: string, registry = components): ContentDocument {
 }
 
 describe("compact code presentation authoring", () => {
+  test("a language starting with a tilde does not lengthen a tilde fence", () => {
+    for (const source of [
+      '```` ~js title="a"\n```\n````\n',
+      "```` ~js lines\n```\n````\n",
+      "{% template code %}\n```` ~js lines\n```\n````\n{% /template code %}\n",
+    ]) {
+      const formatted = formatTopikContent(source);
+      expect(formatted).toMatchObject({ ok: true });
+      if (!formatted.ok) continue;
+      expect(formatted.formatted).toContain("~~~&#126;js ");
+      expect(formatTopikContent(formatted.formatted)).toMatchObject({
+        ok: true,
+        formatted: formatted.formatted,
+      });
+    }
+  });
+
   test("retains explicit options, normalized selections, suffix, and exact payload", () => {
     const document = parsed(
       fence(

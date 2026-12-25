@@ -177,7 +177,8 @@ export function parseDocumentTree(
         ...gfmSyntax(),
         tagSyntax(declarations, syntaxOptions),
         headingIdSyntax(),
-        parserLimitSyntax(normalized.source),
+        // Token offsets do not count the one byte order mark the parser skips.
+        parserLimitSyntax(normalized.source.replace(/^\uFEFF/u, "")),
       ],
       mdastExtensions: [
         {

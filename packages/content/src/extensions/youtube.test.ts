@@ -53,6 +53,9 @@ test.each([
   "https://youtu.be/dQw4w9Wg\tXcQ",
   "https://youtu.be/dQw4w9Wg\nXcQ",
   "https://youtu.be/dQw4w9WgXcQ\u0000",
+  // Reserved embed names, shaped like a video ID, for a playlist and a channel's live stream.
+  "https://www.youtube.com/embed/videoseries?list=PLabc",
+  "https://www.youtube.com/embed/live_stream?channel=UCabc",
 ])("refuses %s", (url) => {
   expect(parseTopikYouTubeUrl(url)).toBeUndefined();
 });
@@ -96,6 +99,11 @@ test("youtube requires a YouTube video URL and a title that is not blank", () =>
   expect(diagnosticIds('{% youtube src="https://vimeo.com/1" title="Intro" /%}')).toContain(
     "topik-youtube-src",
   );
+  expect(
+    diagnosticIds(
+      '{% youtube src="https://www.youtube.com/embed/videoseries?list=PLabc" title="Intro" /%}',
+    ),
+  ).toContain("topik-youtube-src");
   for (const title of ['"   "', '""', 't"  "'])
     expect(
       diagnosticIds(`{% youtube src="https://youtu.be/dQw4w9WgXcQ" title=${title} /%}`),

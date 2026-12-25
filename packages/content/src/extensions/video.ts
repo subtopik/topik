@@ -1,6 +1,6 @@
 import type { AuthoredAttributeValue } from "../model.js";
 import type { ComponentDefinition, ValidationIssue } from "../registry.js";
-import { parseTopikYouTubeUrl } from "../youtube.js";
+import { isTopikYouTubePlayerUrl } from "../youtube.js";
 import { blankText } from "./youtube.js";
 
 /**
@@ -13,7 +13,7 @@ function validateVideo(
 ): ValidationIssue[] {
   const { src, title } = props;
   const issues: ValidationIssue[] = [];
-  if (typeof src === "string" && parseTopikYouTubeUrl(src))
+  if (typeof src === "string" && isTopikYouTubePlayerUrl(src))
     issues.push({
       id: "topik-video-youtube",
       message: "video plays video files; use youtube for a YouTube video",

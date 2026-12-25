@@ -174,7 +174,8 @@ export function prepareSource(
         diagnostic.column,
         diagnostic,
       );
-    if (!parsed.document) return failure();
+    // Content over a limit is not indexed or analyzed further: doing so would exceed it again.
+    if (!parsed.document || errors.some(({ id }) => id === "topik-content-limit")) return failure();
 
     const index = parsed.index ?? indexDocument(parsed.document);
     for (const issue of validateCustomAssetReferences(

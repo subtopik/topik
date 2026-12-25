@@ -208,3 +208,61 @@ test("a line ending before a footnote reference stays literal", () => {
     expect(formatTopikContent(expected)).toMatchObject({ ok: true, formatted: expected });
   }
 });
+
+test("a shortcut reference that starts a paragraph keeps its colon text", () => {
+  // `[note]: foo` there would read as a link definition.
+  const definition = "\n\n[note]: /u\n";
+  for (const [source, expected] of [
+    ["[note]\\: foo", "[note]\\: foo"],
+    ["- [note]\\: foo", "- [note]\\: foo"],
+    ["> [note]\\: foo", "> [note]\\: foo"],
+    ["[note]&#58; foo", "[note]\\: foo"],
+    ["[note]\\: https://e.test", "[note]\\: https://e.test"],
+    ['[note]\\: foo "bar"', '[note]\\: foo "bar"'],
+    ["# [note]\\: x&#xa;w", "[note]\\: x\nw\n="],
+    ["[note]\\:\n/url", "[note]\\:\n/url"],
+    // A no-break space does not end a destination.
+    ["[note]\\: /a\u00a0b", "[note]\\: /a\u00a0b"],
+    // No destination and title can fill the line, so no definition can form.
+    ["[note]\\: see the docs", "[note]: see the docs"],
+    ["[note]: see the docs", "[note]: see the docs"],
+    ["[note]\\:", "[note]:"],
+    // An ATX heading never starts a definition.
+    ["# [note]: soon", "# [note]: soon"],
+    ["# [note]\\: x", "# [note]: x"],
+    // Elsewhere in a paragraph the colon needs no escape.
+    ["See [note]: foo", "See [note]: foo"],
+    ["a\n[note]: foo", "a\n[note]: foo"],
+    ["[note][]: foo", "[note][]: foo"],
+  ]) {
+    roundtrip(source + definition);
+    expect(formatTopikContent(source + definition)).toMatchObject({
+      formatted: expected + definition,
+    });
+    // Formatting again changes nothing.
+    expect(formatTopikContent(expected + definition)).toMatchObject({
+      formatted: expected + definition,
+    });
+    expect(rewriteTopikAssetOccurrences(source + definition, () => undefined)).toMatchObject({
+      ok: true,
+    });
+  }
+});
+
+test("a reference written in full form before a colon is formatted in one pass", () => {
+  // Its written text differs from its label, so it is `[text][label]` and no definition can form.
+  for (const source of [
+    "[a*b]: some text here\n\n[a*b]: /u\n",
+    "[a&amp;b]: some text here\n\n[a&amp;b]: /u\n",
+    "[a*b]\\: /x\n\n[a*b]: /u\n",
+  ]) {
+    const first = formatTopikContent(source);
+    expect(first).toMatchObject({ ok: true });
+    if (!first.ok) continue;
+    expect(first.formatted).not.toContain("\\:");
+    expect(formatTopikContent(first.formatted)).toMatchObject({
+      ok: true,
+      formatted: first.formatted,
+    });
+  }
+});

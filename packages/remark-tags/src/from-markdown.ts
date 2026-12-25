@@ -13,7 +13,12 @@ import {
   type TagTextTemplate,
   type TagAttributeValue,
 } from "./types.js";
-import { invalidCodeTemplateHeader, parseTag, validateDeclarations } from "./grammar.js";
+import {
+  hasUnsafeConditionPath,
+  invalidCodeTemplateHeader,
+  parseTag,
+  validateDeclarations,
+} from "./grammar.js";
 import { parseTextTemplate, TemplateSyntaxError } from "./templates.js";
 
 // Structural traversal also visits children of nodes supplied by other plugins.
@@ -294,6 +299,15 @@ function convert(
           } else if (tag.close) {
             close("if", child);
           } else {
+            // Keep the scope open so its valid else and closer are not reported too.
+            if (hasUnsafeConditionPath(tag.expression))
+              errors.push(
+                location(
+                  "Unsafe variable path in if expression",
+                  child,
+                  "topik-expression-invalid",
+                ),
+              );
             const branch: TagBranchNode = {
               type: "tagBranch",
               condition: tag.expression,

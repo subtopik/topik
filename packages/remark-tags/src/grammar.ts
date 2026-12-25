@@ -1,5 +1,5 @@
 import type { TagAttributeValue, TagDeclarations, TagSyntaxOptions } from "./types.js";
-import { parseTextTemplate, TemplateSyntaxError } from "./templates.js";
+import { parseTextTemplate, TemplateSyntaxError, unsafeKeys } from "./templates.js";
 
 export function validateDeclarations(
   declarations: TagDeclarations,
@@ -61,7 +61,15 @@ export function invalidCodeTemplateHeader(lang: unknown, meta: unknown): boolean
   return false;
 }
 
-export const variablePath = /^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$/;
+const variablePath = /^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$/;
+
+export function isSafeVariablePath(path: string): boolean {
+  return variablePath.test(path) && !hasUnsafeSegment(path);
+}
+
+function hasUnsafeSegment(path: string): boolean {
+  return path.split(".").some((segment) => unsafeKeys.has(segment));
+}
 
 export function validConditionSource(source: string): boolean {
   let quote = "";
@@ -79,6 +87,15 @@ export function validConditionSource(source: string): boolean {
     else if (char === "%" && source[index + 1] === "}") return false;
   }
   return Boolean(source.trim()) && !quote;
+}
+
+/** Whether valid condition source references an unsafe variable path outside its quoted strings. */
+export function hasUnsafeConditionPath(source: string): boolean {
+  // An escape takes any next character; `.` would skip the line separators.
+  const tokens = /"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\$[A-Za-z0-9_.]*/g;
+  for (const [token] of source.matchAll(tokens))
+    if (token.startsWith("$") && hasUnsafeSegment(token.slice(1))) return true;
+  return false;
 }
 
 /** A tag that cannot be parsed, with a stable diagnostic identifier. */
@@ -114,7 +131,7 @@ export function parseTag(raw: string, options: TagSyntaxOptions): ParsedTag | Ta
     if (/^\/?template[ \t]+code(?:[ \t]|\/|$)/.test(inner))
       return failure("Invalid code template scope marker", "topik-code-template-structure");
     if (inner.startsWith("$"))
-      return variablePath.test(inner.slice(1))
+      return isSafeVariablePath(inner.slice(1))
         ? { kind: "variable", path: inner.slice(1) }
         : failure("Invalid variable path", "topik-variable-path");
     if (inner === "/if") return { kind: "if", close: true };

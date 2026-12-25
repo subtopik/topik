@@ -3,7 +3,7 @@ import { TAG_LIMITS, type TagTextTemplate } from "./types.js";
 const pathSource = "[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*";
 const token = new RegExp(`^\\{%[ \\t]*\\$(${pathSource})[ \\t]*%\\}$`);
 const identifier = /^[A-Za-z_][A-Za-z0-9_]*$/;
-const unsafeKeys = new Set(["__proto__", "prototype", "constructor"]);
+export const unsafeKeys = new Set(["__proto__", "prototype", "constructor"]);
 
 export class TemplateSyntaxError extends Error {
   constructor(

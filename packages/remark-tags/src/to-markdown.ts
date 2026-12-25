@@ -15,9 +15,10 @@ import { writeTextTemplate } from "./templates.js";
 import {
   escapesWhitespace,
   hasControlCharacter,
+  hasUnsafeConditionPath,
   invalidCodeTemplateHeader,
+  isSafeVariablePath,
   validConditionSource,
-  variablePath,
   validateDeclarations,
 } from "./grammar.js";
 
@@ -230,7 +231,7 @@ export function tagToMarkdown(
       return `{% template code %}\n${fence}${header}\n${value ? value + "\n" : ""}${fence}\n{% /template code %}`;
     },
     tagVariable(node: TagVariableNode): string {
-      if (!options.expressions || !node.path || !variablePath.test(node.path))
+      if (!options.expressions || !node.path || !isSafeVariablePath(node.path))
         throw new Error("Invalid variable tag");
       return `{% $${node.path} %}`;
     },
@@ -242,6 +243,7 @@ export function tagToMarkdown(
         first.type !== "tagBranch" ||
         typeof first.condition !== "string" ||
         !validConditionSource(first.condition) ||
+        hasUnsafeConditionPath(first.condition) ||
         (alternate && (alternate.type !== "tagBranch" || alternate.condition !== null))
       )
         throw new Error("Invalid conditional branches");

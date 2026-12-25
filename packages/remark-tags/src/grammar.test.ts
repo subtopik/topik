@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vite-plus/test";
+import { hasUnsafeConditionPath } from "./grammar.js";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { toMarkdown } from "mdast-util-to-markdown";
 import {
@@ -196,4 +197,22 @@ describe("tag grammar boundaries", () => {
     const tags = Object.create({ badge: { kind: "inline" } }) as TagDeclarations;
     expect(() => parse("{% badge /%}", tags)).toThrow("Unknown tag badge");
   });
+});
+
+describe("unsafe condition paths", () => {
+  test.each(["\u2028", "\u2029"])(
+    "an escaped line separator stays inside its string",
+    (separator) => {
+      for (const quote of ['"', "'"]) {
+        expect(hasUnsafeConditionPath(`${quote}\\${separator}$user.constructor${quote}`)).toBe(
+          false,
+        );
+        expect(
+          hasUnsafeConditionPath(
+            `${quote}\\${separator}${quote} && $user.constructor && ${quote}${quote}`,
+          ),
+        ).toBe(true);
+      }
+    },
+  );
 });

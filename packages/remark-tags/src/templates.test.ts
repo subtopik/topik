@@ -152,6 +152,13 @@ const pattern = /\\d+/;
     },
   );
 
+  test.each(["copy ", "copy  "])("keeps raw trailing spaces in code header meta %j", (meta) => {
+    const source = code("x", `ts ${meta}`, "```");
+    const tree = parse(source);
+    expect(tree.children[0]).toMatchObject({ meta });
+    expect(write(tree)).toBe(`${source}\n`);
+  });
+
   test.each(["text&#x20;lang", "text &#xA;", "text &#xD;"])(
     "refuses decoded controls and language separators in code headers %j",
     (header) => {

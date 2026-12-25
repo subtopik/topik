@@ -91,7 +91,8 @@ export function validConditionSource(source: string): boolean {
 
 /** Whether valid condition source references an unsafe variable path outside its quoted strings. */
 export function hasUnsafeConditionPath(source: string): boolean {
-  const tokens = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\$[A-Za-z0-9_.]*/g;
+  // An escape takes any next character; `.` would skip the line separators.
+  const tokens = /"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\$[A-Za-z0-9_.]*/g;
   for (const [token] of source.matchAll(tokens))
     if (token.startsWith("$") && hasUnsafeSegment(token.slice(1))) return true;
   return false;

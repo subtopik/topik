@@ -323,6 +323,10 @@ function convert(
       copy(cursor, source.length);
       break;
     }
+    if (next.kind === "unclosed") {
+      warn(warnings, source, next.start, unterminatedMessage(source, next));
+      return kept();
+    }
 
     copyBetweenTags(cursor, next.start);
     if (UNSUPPORTED_TAGS.has(next.name)) {
@@ -491,6 +495,12 @@ function dedentBodies(
   for (let cursor = bodyStart; ;) {
     const tag = findNextTag(source, cursor, protectedRanges);
     if (tag == null) break;
+    if (tag.kind === "unclosed") {
+      // Outside a component, the conversion decides whether this is indented code.
+      if (stack.length === 0) break;
+      // Inside one, Markdown could read the undedented tag as code and hide it.
+      return { warning: { offset: tag.start, message: unterminatedMessage(source, tag) } };
+    }
     cursor = tag.end;
     // Leave unsupported or container-nested source to the conversion's warnings.
     if (UNSUPPORTED_TAGS.has(tag.name)) return unchanged;
@@ -668,7 +678,7 @@ function findMdxOnlySyntax(
 interface FoundTag {
   start: number;
   end: number;
-  kind: "open" | "close" | "selfclose";
+  kind: "open" | "close" | "selfclose" | "unclosed";
   name: string;
   rawAttrs: string;
   attrsStart: number;
@@ -719,7 +729,16 @@ function findNextTag(
     }
 
     const tagEnd = findTagEnd(source, afterName);
-    if (tagEnd < 0) return null;
+    if (tagEnd < 0) {
+      return {
+        start: i,
+        end: source.length,
+        kind: "unclosed",
+        name,
+        rawAttrs: "",
+        attrsStart: afterName,
+      };
+    }
 
     const interior = source.slice(afterName, tagEnd);
     const isSelfClose = !isClose && /\/\s*$/u.test(interior);
@@ -732,6 +751,11 @@ function findNextTag(
     return { start: i, end: tagEnd + 1, kind, name, rawAttrs, attrsStart };
   }
   return null;
+}
+
+function unterminatedMessage(source: string, tag: FoundTag): string {
+  const slash = source[tag.start + 1] === "/" ? "/" : "";
+  return `Unterminated <${slash}${tag.name}> tag cannot be converted safely; source kept`;
 }
 
 function findTagEnd(source: string, from: number): number {
@@ -1028,7 +1052,7 @@ function findInlineTags(
   };
   for (let cursor = bodyStart; ;) {
     const tag = findNextTag(source, cursor, protectedRanges);
-    if (tag == null) break;
+    if (tag == null || tag.kind === "unclosed") break;
     cursor = tag.end;
     while (index < ranges.length && ranges[index].end <= tag.start) {
       flush();

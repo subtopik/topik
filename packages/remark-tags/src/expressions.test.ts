@@ -137,6 +137,51 @@ describe("opt-in expression tags", () => {
     },
   );
 
+  test.each(["$user.__proto__", "equals($user.constructor, 1)", "not($prototype.name)"])(
+    "reports only the prototype-chain segment when parsing condition %s",
+    (condition) => {
+      let thrown: unknown;
+      try {
+        parse(`{% if ${condition} %}\n\nYes.\n\n{% else /%}\n\nNo.\n\n{% /if %}`);
+      } catch (error) {
+        thrown = error;
+      }
+      expect(thrown).toBeInstanceOf(TagSyntaxError);
+      expect((thrown as TagSyntaxError).diagnostics).toEqual([
+        expect.objectContaining({ id: "topik-expression-invalid", line: 1 }),
+      ]);
+    },
+  );
+
+  test.each(["$user.__proto__", "equals($user.constructor, 1)", "not($prototype.name)"])(
+    "refuses prototype-chain segments when serializing condition %s",
+    (condition) => {
+      expect(() =>
+        toMarkdown(
+          {
+            type: "root",
+            children: [
+              {
+                type: "tagConditional",
+                children: [{ type: "tagBranch", condition, children: [] }],
+              },
+            ],
+          },
+          { extensions: [tagToMarkdown(declarations, options)] },
+        ),
+      ).toThrow(/Invalid conditional branches/);
+    },
+  );
+
+  test.each(['equals($user.name, "$user.constructor")', "$user.constructors", "$my__proto__"])(
+    "keeps condition %s that only resembles an unsafe path",
+    (condition) => {
+      const source = `{% if ${condition} %}\n\nYes.\n\n{% /if %}`;
+      expect(parse(source).children[0]).toMatchObject({ children: [{ condition }] });
+      expect(write(source)).toContain(`{% if ${condition} %}`);
+    },
+  );
+
   test.each([
     "{% if $flag %}\n<div>first</div>\n\n{% /if %}",
     "{% if $flag %}\n<div>first</div>\n\n{% else /%}\nSecond.\n{% /if %}",

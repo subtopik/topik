@@ -15,6 +15,7 @@ import { writeTextTemplate } from "./templates.js";
 import {
   escapesWhitespace,
   hasControlCharacter,
+  hasUnsafeConditionPath,
   invalidCodeTemplateHeader,
   isSafeVariablePath,
   validConditionSource,
@@ -237,6 +238,7 @@ export function tagToMarkdown(
         first.type !== "tagBranch" ||
         typeof first.condition !== "string" ||
         !validConditionSource(first.condition) ||
+        hasUnsafeConditionPath(first.condition) ||
         (alternate && (alternate.type !== "tagBranch" || alternate.condition !== null))
       )
         throw new Error("Invalid conditional branches");

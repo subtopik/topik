@@ -1,5 +1,5 @@
 import type { TagAttributeValue, TagDeclarations, TagSyntaxOptions } from "./types.js";
-import { parseTextTemplate, TemplateSyntaxError } from "./templates.js";
+import { parseTextTemplate, TemplateSyntaxError, unsafeKeys } from "./templates.js";
 
 export function validateDeclarations(
   declarations: TagDeclarations,
@@ -61,14 +61,14 @@ export function invalidCodeTemplateHeader(lang: unknown, meta: unknown): boolean
   return false;
 }
 
-const unsafeVariableSegments = new Set(["__proto__", "prototype", "constructor"]);
-export const variablePath = /^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$/;
+const variablePath = /^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*$/;
 
 export function isSafeVariablePath(path: string): boolean {
-  return (
-    variablePath.test(path) &&
-    !path.split(".").some((segment) => unsafeVariableSegments.has(segment))
-  );
+  return variablePath.test(path) && !hasUnsafeSegment(path);
+}
+
+function hasUnsafeSegment(path: string): boolean {
+  return path.split(".").some((segment) => unsafeKeys.has(segment));
 }
 
 export function validConditionSource(source: string): boolean {
@@ -87,6 +87,14 @@ export function validConditionSource(source: string): boolean {
     else if (char === "%" && source[index + 1] === "}") return false;
   }
   return Boolean(source.trim()) && !quote;
+}
+
+/** Whether valid condition source references an unsafe variable path outside its quoted strings. */
+export function hasUnsafeConditionPath(source: string): boolean {
+  const tokens = /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\$[A-Za-z0-9_.]*/g;
+  for (const [token] of source.matchAll(tokens))
+    if (token.startsWith("$") && hasUnsafeSegment(token.slice(1))) return true;
+  return false;
 }
 
 /** A tag that cannot be parsed, with a stable diagnostic identifier. */

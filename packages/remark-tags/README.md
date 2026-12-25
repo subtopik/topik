@@ -118,12 +118,13 @@ Student instructions.
 {% /if %}
 ```
 
-- Variable paths are dot-separated identifiers.
+- Variable paths are dot-separated ASCII identifiers and refuse `__proto__`,
+  `prototype`, and `constructor` segments, including in conditions.
 - Conditions are block-only, with at most one else branch.
 - `if` and `else` are reserved: declaring a tag with either name throws.
-- Conditions are kept as opaque source strings with balanced quotes and safe
-  delimiters. This package does not evaluate them or validate an expression
-  language; your application supplies that behaviour.
+- Conditions are otherwise kept as opaque source strings with balanced quotes
+  and safe delimiters. This package does not evaluate them or validate an
+  expression language; your application supplies that behaviour.
 
 ### Explicit text templates
 
@@ -156,8 +157,7 @@ Template rules:
 - Attribute template literals cannot contain control characters or line breaks.
 - Code literals cannot contain NUL or carriage returns; source line endings are
   normalized to LF.
-- Template paths use dot-separated ASCII identifiers and refuse `__proto__`,
-  `prototype`, and `constructor` segments.
+- Template paths follow the same rules as other variable paths.
 
 Code scope rules:
 

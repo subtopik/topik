@@ -174,10 +174,12 @@ export async function replaceFile(
   target: FormatTarget,
   expected: Uint8Array,
   next: Uint8Array,
+  options?: { anchored?: boolean },
 ): Promise<boolean> {
   const components = target.path.split("/");
   const name = components.pop() ?? "";
-  const anchored = process.platform === "linux";
+  if (!isSafePathSegment(name) || !components.every(isSafePathSegment)) return false;
+  const anchored = options?.anchored ?? process.platform === "linux";
   let directory: FileHandle | undefined;
   let temporary: string | undefined;
   try {
@@ -186,8 +188,7 @@ export async function replaceFile(
       directory = await openAnchoredDirectory(target.root, components);
       parent = `/proc/self/fd/${directory.fd}`;
     } else {
-      parent = join(target.root, ...components);
-      if (!(await lstat(parent)).isDirectory()) return false;
+      parent = await resolvePortableDirectory(target.root, components);
     }
     const file = join(parent, name);
     const before = await lstat(file);
@@ -205,6 +206,7 @@ export async function replaceFile(
       await output.close();
     }
 
+    if (!anchored) await resolvePortableDirectory(target.root, components);
     const after = await lstat(file);
     if (
       !after.isFile() ||
@@ -224,6 +226,20 @@ export async function replaceFile(
     if (temporary !== undefined) await unlink(temporary).catch(() => undefined);
     await directory?.close().catch(() => undefined);
   }
+}
+
+function isSafePathSegment(segment: string): boolean {
+  return segment !== "" && segment !== "." && segment !== ".." && !segment.includes("\\");
+}
+
+async function resolvePortableDirectory(root: string, components: string[]): Promise<string> {
+  let current = root;
+  if (!(await lstat(current)).isDirectory()) throw new Error("Not a directory");
+  for (const component of components) {
+    current = join(current, component);
+    if (!(await lstat(current)).isDirectory()) throw new Error("Not a directory");
+  }
+  return current;
 }
 
 async function openAnchoredDirectory(root: string, components: string[]): Promise<FileHandle> {

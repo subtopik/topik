@@ -400,9 +400,6 @@ export async function compileResourceLinksInSession(
         continue;
       }
       // Guides retain application URL links, while Markdown source links must be declared.
-      if (resource.type === "CoursePage") {
-        if (link.kind !== "link") continue;
-      }
       if (
         resource.type === "Guide" &&
         !markdown &&

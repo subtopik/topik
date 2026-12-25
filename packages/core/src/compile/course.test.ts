@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { afterEach, expect, test } from "vite-plus/test";
 import { compileCourse } from "./course";
 import { compileManifest } from "./manifest";
+import { compileWiki } from "./wiki";
 import { compileResourceLinks } from "./links";
 import { validateResources } from "../validate";
 import { analyzeTopikContent } from "@topik/content";
@@ -204,6 +205,64 @@ test("unresolved page and fragment links retain strict, warning and disabled val
   expect(
     (await compileCourse({ dir, persons: [alice], validation: { links: "off" } })).diagnostics,
   ).toEqual([]);
+});
+
+test("a Course card without a page target is refused like a Course link and a Wiki card", async () => {
+  const missing = ["./missing.md", "./missing", "/missing", "/missing.md", "./missing.pdf"];
+  const cards = missing.map((href) => `{% card title="Missing" href="${href}" /%}`);
+  const links = missing.map((href) => `[Missing](${href})`);
+  const course = async (blocks: string[]) => ({
+    dir: await fixture({
+      ...sourceFiles(),
+      "pages/welcome.md": `${welcome}\n${blocks.join("\n\n")}\n`,
+    }),
+    persons: [alice],
+    validation: { links: "warning" as const },
+  });
+  const wiki = await fixture({
+    "wiki.yaml": "id: docs\ntitle: Docs\nnavigation: [start]\n",
+    "start.md": `# Start\n\n${cards.join("\n\n")}\n`,
+  });
+  for (const compiled of [
+    await compileCourse(await course(cards)),
+    await compileCourse(await course(links)),
+    await compileWiki({ dir: wiki, validation: { links: "warning" } }),
+  ])
+    expect(compiled.diagnostics.map(({ id }) => id)).toEqual(
+      missing.map(() => "link-page-not-found"),
+    );
+
+  const { dir } = await course(cards);
+  await expect(compileCourse({ dir, persons: [alice] })).rejects.toMatchObject({
+    diagnostics: missing.map(() =>
+      expect.objectContaining({
+        id: "link-page-not-found",
+        type: "card",
+        level: "error",
+        file: "pages/welcome.md",
+      }),
+    ),
+  });
+  const off = await compileCourse({ dir, persons: [alice], validation: { links: "off" } });
+  expect(off.diagnostics).toEqual([]);
+});
+
+test("Course cards that name a page, a route or an external URL compile", async () => {
+  const cards = [
+    "../separate/next.md",
+    "../separate/next",
+    "/getting-started/destination#details",
+    "https://example.com/",
+  ].map((href) => `{% card title="Target" href="${href}" /%}`);
+  const dir = await fixture({
+    ...sourceFiles(),
+    "pages/welcome.md": `${welcome}\n${cards.join("\n\n")}\n`,
+  });
+  const result = await compileCourse({ dir, persons: [alice] });
+  expect(result.diagnostics).toEqual([]);
+  expect(
+    result.references.filter(({ kind }) => kind === "card").map(({ reference }) => reference.name),
+  ).toEqual(["next", "next", "next"]);
 });
 
 test("same-page card fragments are checked like same-page link fragments", async () => {

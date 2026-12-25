@@ -1,9 +1,9 @@
 import { resolve } from "node:path";
-import { compileGuides, type AssetCompilationOptions } from "@topik/core";
+import { compileGuides, discoverGuideResources, type AssetCompilationOptions } from "@topik/core";
 import type { Guide } from "@topik/schema/guide/v1";
 import type { Person } from "@topik/schema/person/v1";
 import type { LoaderContext } from "astro/loaders";
-import { loadTopikSource } from "./source-watch";
+import { loadTopikSource, missingSourceConfigError } from "./source-watch";
 import {
   compileTopikAssetLoader,
   requireTopikLoaderName,
@@ -53,7 +53,16 @@ export function topikGuidesLoader(options: TopikGuidesOptions): TopikAssetLoader
           resolvedDir,
           context,
           enhanced.snapshot,
-          () => compileTopikAssetLoader(enhanced.loader),
+          async () => {
+            const compiled = await compileTopikAssetLoader(enhanced.loader);
+            // A collection may have no guides yet, so an empty result needs its configuration.
+            if (!compiled.resources.some((resource) => resource.type === "Guide")) {
+              const { consumedSourcePaths } = await discoverGuideResources({ dir: resolvedDir });
+              if (consumedSourcePaths.length === 0)
+                throw missingSourceConfigError(resolvedDir, "collection.yaml");
+            }
+            return compiled;
+          },
           (compiled) => {
             const guides = compiled.resources.filter(
               (resource): resource is Guide => resource.type === "Guide",

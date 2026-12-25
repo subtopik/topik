@@ -26,6 +26,10 @@ export const wikiLoader = topikWikiLoader({ dir: "./handbook", name: "handbook",
 export const guidesLoader = topikGuidesLoader({ dir: "./tutorials", name: "tutorials", assets });
 ```
 
+A relative `dir` resolves from the working directory. Loading fails when `dir`
+has no `wiki.yaml` or `collection.yaml`. A collection without guides loads no
+entries.
+
 A guide loader does not read `.topik.yaml`. When the guides name authors, pass the Persons the manifest declares as `persons`, for example `persons: [{ apiVersion: "v1", type: "Person", name: "ada", spec: { name: "Ada" } }]`.
 
 ```js

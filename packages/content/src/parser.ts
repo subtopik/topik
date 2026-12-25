@@ -151,6 +151,16 @@ export interface DocumentTreeResult {
   diagnostics: Diagnostic[];
 }
 
+/**
+ * Whether normalized source opens with a closed frontmatter block. The frontmatter tokenizer
+ * looks for the closing fence only as the document ends, and until then no list, quote or
+ * footnote can open. Enable it only when a closing fence exists, so that a leading `---`
+ * without one is an ordinary thematic break.
+ */
+function hasFrontmatter(source: string): boolean {
+  return /^\uFEFF?---[ \t]*\n(?:[^\n]*\n)*?---[ \t]*(?:\n|$)/u.test(source);
+}
+
 /** Parse and convert even when semantic validation fails; syntax failures omit the tree. */
 export function parseDocumentTree(
   source: string,
@@ -173,7 +183,7 @@ export function parseDocumentTree(
     const declarations = tagDeclarations(registry);
     tree = fromMarkdown(normalized.source, {
       extensions: [
-        frontmatter(),
+        ...(hasFrontmatter(normalized.source) ? [frontmatter()] : []),
         ...gfmSyntax(),
         tagSyntax(declarations, syntaxOptions),
         headingIdSyntax(),

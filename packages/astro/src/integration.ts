@@ -35,6 +35,10 @@ export const PORTABLE_PUBLICATION_NOTICE =
   "This platform cannot anchor file access to the output directory, so Topik checks paths and file identity when it writes blobs/. Build only in a workspace you trust.";
 const VIRTUAL_SNAPSHOT_ID = "virtual:@topik/astro/asset-snapshot";
 const RESOLVED_VIRTUAL_SNAPSHOT_ID = `\0${VIRTUAL_SNAPSHOT_ID}`;
+const VIRTUAL_NAVIGATION_ID = "virtual:@topik/astro/navigation";
+const RESOLVED_VIRTUAL_NAVIGATION_ID = `\0${VIRTUAL_NAVIGATION_ID}`;
+/** The free name that `builtTopikNavigation` reads. */
+const NAVIGATION_BINDING = "__TOPIK_ASTRO_NAVIGATION__";
 
 export function topik(options: TopikOptions): AstroIntegration {
   assertTopikAssetLoaders(options.loaders);
@@ -70,7 +74,9 @@ export function topik(options: TopikOptions): AstroIntegration {
           const middleware = new URL("topik-asset-middleware.mjs", codegenDir);
           await writeFile(middleware, productionMiddlewareSource(base), { encoding: "utf8" });
           addMiddleware({ entrypoint: middleware, order: "pre" });
-          updateConfig({ vite: { plugins: [snapshotPlugin(loaders, base)] } });
+          updateConfig({
+            vite: { plugins: [snapshotPlugin(loaders, base), navigationPlugin(loaders)] },
+          });
         }
       },
       "astro:build:start": async () => {
@@ -151,15 +157,39 @@ function snapshotPlugin(loaders: readonly TopikAssetLoader[], base: string) {
         isTopikDownloadOnlyMediaType(payload.mediaType),
       ]);
       const urls = [...collectTopikAssetUrls(loaders)];
-      return `const decode = (value) => Uint8Array.from(atob(value), (character) => character.charCodeAt(0));\nexport const topikAssetPayloads = new Map(${JSON.stringify(records)}.map(([path, mediaType, size, bytes, attachment]) => [path, { bytes: decode(bytes), mediaType, size, attachment }]));\nexport const topikAssetUrls = new Map(${JSON.stringify(urls)});\nexport const topikNavigation = ${JSON.stringify(collectTopikNavigation(loaders))};\n`;
+      return `const decode = (value) => Uint8Array.from(atob(value), (character) => character.charCodeAt(0));\nexport const topikAssetPayloads = new Map(${JSON.stringify(records)}.map(([path, mediaType, size, bytes, attachment]) => [path, { bytes: decode(bytes), mediaType, size, attachment }]));\nexport const topikAssetUrls = new Map(${JSON.stringify(urls)});\n`;
+    },
+  };
+}
+
+/**
+ * Bind the compiled navigation in the bundled loader module itself. A global set by the middleware
+ * would come too late for `getStaticPaths()` and be shared by every built site in one process.
+ */
+function navigationPlugin(loaders: readonly TopikAssetLoader[]) {
+  return {
+    name: "@topik/astro:navigation",
+    resolveId(id: string) {
+      return id === VIRTUAL_NAVIGATION_ID ? RESOLVED_VIRTUAL_NAVIGATION_ID : undefined;
+    },
+    load(id: string) {
+      if (id !== RESOLVED_VIRTUAL_NAVIGATION_ID) return undefined;
+      return `export default ${JSON.stringify(collectTopikNavigation(loaders))};\n`;
+    },
+    transform(code: string) {
+      if (!code.includes(`typeof ${NAVIGATION_BINDING}`)) return undefined;
+      // Imports are hoisted; after the code, this one moves no source position.
+      return {
+        code: `${code}\nimport ${NAVIGATION_BINDING} from ${JSON.stringify(VIRTUAL_NAVIGATION_ID)};\n`,
+        map: null,
+      };
     },
   };
 }
 
 function productionMiddlewareSource(base: string): string {
-  return `import { topikAssetPayloads, topikAssetUrls, topikNavigation } from ${JSON.stringify(VIRTUAL_SNAPSHOT_ID)};
+  return `import { topikAssetPayloads, topikAssetUrls } from ${JSON.stringify(VIRTUAL_SNAPSHOT_ID)};
 globalThis[Symbol.for("@topik/astro/runtime-asset-urls")] = topikAssetUrls;
-globalThis[Symbol.for("@topik/astro/runtime-navigation")] = topikNavigation;
 const pattern = /^\\/blobs\\/[0-9a-f]{64}$/u;
 // The same parser as topik dev, embedded because this module does not import core.
 const parseByteRange = ${parseTopikByteRange.toString()};

@@ -59,6 +59,8 @@ describe("Astro production Asset delivery", () => {
     expect(
       navigationSlugs(await readFile(join(root, "dist/navigation/index.html"), "utf8")),
     ).toEqual(["intro"]);
+    // The route exists only if `getStaticPaths()` saw the navigation.
+    expect(await readFile(join(root, "dist/pages/intro/index.html"), "utf8")).toContain("intro");
   }, 15_000);
 
   test("a deployed server reads its navigation from the build, without the source", async () => {
@@ -71,6 +73,24 @@ describe("Astro production Asset delivery", () => {
     expect(page.status).toBe(200);
     expect(navigationSlugs(await page.text())).toEqual(["intro", "second"]);
   }, 15_000);
+
+  test("two built sites in one process keep their own navigation", async () => {
+    const [first, second] = await Promise.all([
+      createFixture({ server: true }),
+      createFixture({ server: true }),
+    ]);
+    roots.push(first, second);
+    await writeFile(
+      join(second, "content/wiki/wiki.yaml"),
+      "id: docs\ntitle: Docs\nnavigation:\n  - type: page\n    slug: other\n    source: intro\n",
+    );
+    await Promise.all([buildFixture(first), buildFixture(second)]);
+
+    const slugs = [];
+    for (const root of [first, second, first])
+      slugs.push(navigationSlugs(await (await fetchNavigation(root)).text()));
+    expect(slugs).toEqual([["intro"], ["other"], ["intro"]]);
+  }, 20_000);
 
   test("a deployed server refuses to guess between wikis that share a loader name", async () => {
     const root = await createFixture({ server: true, secondWiki: "production-wiki" });
@@ -325,7 +345,7 @@ function navigationSlugs(html: string): string[] {
 
 async function fetchNavigation(root: string): Promise<Response> {
   const server = (await import(
-    `${pathToFileURL(join(root, "dist/server/entry.mjs")).href}?navigation=${Date.now()}`
+    `${pathToFileURL(join(root, "dist/server/entry.mjs")).href}?navigation`
   )) as { fetch: (request: Request) => Promise<Response> };
   return server.fetch(new Request("http://example.test/navigation/"));
 }
@@ -400,6 +420,13 @@ async function createFixture(
     join(root, "src/pages/navigation.astro"),
     `---\nimport { ${wikiLoaders} } from "../../topik-loaders.mjs";\nconst nodes = (await Promise.all([${wikiLoaders}].map((loader) => loader.getNavigation()))).flat();\n---\n<ul>{nodes.map((node) => <li>{node.slug}</li>)}</ul>\n`,
   );
+  if (options.server !== true) {
+    await mkdir(join(root, "src/pages/pages"));
+    await writeFile(
+      join(root, "src/pages/pages/[slug].astro"),
+      `---\nimport { wikiLoader } from "../../../topik-loaders.mjs";\nexport async function getStaticPaths() { return (await wikiLoader.getNavigation()).map((node) => ({ params: { slug: node.slug } })); }\n---\n<p>{Astro.params.slug}</p>\n`,
+    );
+  }
   await writeFile(
     join(root, "src/content.config.mjs"),
     `import { defineCollection } from "astro:content";\nimport { guidesLoader, wikiLoader } from "../topik-loaders.mjs";\nexport const collections = { guides: defineCollection({ loader: guidesLoader }), wiki: defineCollection({ loader: wikiLoader }) };\n`,

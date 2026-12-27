@@ -69,7 +69,6 @@ const EMPTY_SNAPSHOT: TopikAssetSnapshot = {
   payloadsByPath: new Map(),
 };
 const RUNTIME_ASSET_URLS = Symbol.for("@topik/astro/runtime-asset-urls");
-const RUNTIME_NAVIGATION = Symbol.for("@topik/astro/runtime-navigation");
 // Astro may evaluate configuration and content loaders in separate module graphs.
 // A global symbol bridges only their process-local, logically keyed current snapshots.
 const LOGICAL_ASSET_SNAPSHOTS = Symbol.for("@topik/astro/logical-asset-snapshots/v5");
@@ -256,18 +255,19 @@ export function collectTopikNavigation(
   });
 }
 
+// The integration's build plugin binds this name; it is undeclared everywhere else.
+declare const __TOPIK_ASTRO_NAVIGATION__: readonly TopikBuiltNavigation[] | undefined;
+
 /**
  * The navigation embedded in a built site, or undefined outside one. A bundled loader can resolve
  * its directory to another path than at build time, so the loader name identifies it; the
  * directory only tells loaders with one name apart.
  */
 export function builtTopikNavigation(name: string, sourceRoot: string): WikiNavNode[] | undefined {
-  const built = (
-    globalThis as typeof globalThis & { [RUNTIME_NAVIGATION]?: readonly TopikBuiltNavigation[] }
-  )[RUNTIME_NAVIGATION]?.filter((entry) => entry.name === name);
-  if (built === undefined || built.length === 0) return undefined;
-  const match =
-    built.length === 1 ? built[0] : built.find((entry) => entry.sourceRoot === sourceRoot);
+  if (typeof __TOPIK_ASTRO_NAVIGATION__ === "undefined") return undefined;
+  const built = __TOPIK_ASTRO_NAVIGATION__.filter((entry) => entry.name === name);
+  if (built.length <= 1) return built[0]?.navigation;
+  const match = built.find((entry) => entry.sourceRoot === sourceRoot);
   if (match === undefined)
     throw new Error(
       `Several wikis use the loader name ${JSON.stringify(name)}. Give each topikWikiLoader its own name to read its navigation in a built site.`,

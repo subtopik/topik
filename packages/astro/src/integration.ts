@@ -37,6 +37,7 @@ const VIRTUAL_SNAPSHOT_ID = "virtual:@topik/astro/asset-snapshot";
 const RESOLVED_VIRTUAL_SNAPSHOT_ID = `\0${VIRTUAL_SNAPSHOT_ID}`;
 const VIRTUAL_NAVIGATION_ID = "virtual:@topik/astro/navigation";
 const RESOLVED_VIRTUAL_NAVIGATION_ID = `\0${VIRTUAL_NAVIGATION_ID}`;
+const NAVIGATION_PLUGIN = "@topik/astro:navigation";
 /** The free name that `builtTopikNavigation` reads. */
 const NAVIGATION_BINDING = "__TOPIK_ASTRO_NAVIGATION__";
 
@@ -167,8 +168,16 @@ function snapshotPlugin(loaders: readonly TopikAssetLoader[], base: string) {
  * would come too late for `getStaticPaths()` and be shared by every built site in one process.
  */
 function navigationPlugin(loaders: readonly TopikAssetLoader[]) {
+  let siteLoaders = loaders;
   return {
-    name: "@topik/astro:navigation",
+    name: NAVIGATION_PLUGIN,
+    api: { loaders },
+    // A site can register several integrations, but the loader module takes one binding.
+    configResolved(config: { plugins: readonly { name: string; api?: unknown }[] }) {
+      siteLoaders = config.plugins
+        .filter((plugin) => plugin.name === NAVIGATION_PLUGIN)
+        .flatMap((plugin) => (plugin.api as { loaders: readonly TopikAssetLoader[] }).loaders);
+    },
     // Only a bundled loader module can carry the navigation, also in Astro's own environments.
     configEnvironment(name: string) {
       return name === "client" ? undefined : { resolve: { noExternal: ["@topik/astro"] } };
@@ -178,10 +187,11 @@ function navigationPlugin(loaders: readonly TopikAssetLoader[]) {
     },
     load(id: string) {
       if (id !== RESOLVED_VIRTUAL_NAVIGATION_ID) return undefined;
-      return `export default ${JSON.stringify(collectTopikNavigation(loaders))};\n`;
+      return `export default ${JSON.stringify(collectTopikNavigation(siteLoaders))};\n`;
     },
     transform(code: string) {
       if (!code.includes(`typeof ${NAVIGATION_BINDING}`)) return undefined;
+      if (code.includes(`import ${NAVIGATION_BINDING} `)) return undefined;
       // Imports are hoisted; after the code, this one moves no source position.
       return {
         code: `${code}\nimport ${NAVIGATION_BINDING} from ${JSON.stringify(VIRTUAL_NAVIGATION_ID)};\n`,

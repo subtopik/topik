@@ -63,16 +63,20 @@ describe("Astro production Asset delivery", () => {
     expect(await readFile(join(root, "dist/pages/intro/index.html"), "utf8")).toContain("intro");
   }, 15_000);
 
-  test("a deployed server reads its navigation from the build, without the source", async () => {
-    const root = await createFixture({ server: true, secondWiki: "other-wiki" });
-    roots.push(root);
-    await buildFixture(root);
-    await rm(join(root, "content"), { recursive: true });
+  test.each([false, true])(
+    "a deployed server reads its navigation from the build, without the source (two integrations=%s)",
+    async (separate) => {
+      const root = await createFixture({ server: true, secondWiki: "other-wiki", separate });
+      roots.push(root);
+      await buildFixture(root);
+      await rm(join(root, "content"), { recursive: true });
 
-    const page = await fetchNavigation(root);
-    expect(page.status).toBe(200);
-    expect(navigationSlugs(await page.text())).toEqual(["intro", "second"]);
-  }, 15_000);
+      const page = await fetchNavigation(root);
+      expect(page.status).toBe(200);
+      expect(navigationSlugs(await page.text())).toEqual(["intro", "second"]);
+    },
+    15_000,
+  );
 
   test("two built sites in one process keep their own navigation", async () => {
     const [first, second] = await Promise.all([
@@ -357,6 +361,8 @@ async function createFixture(
     base?: string;
     /** The loader name of a second wiki. */
     secondWiki?: string;
+    /** Register the second wiki in an integration of its own. */
+    separate?: boolean;
   } = {},
 ): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), "topik-astro-production-"));
@@ -434,7 +440,7 @@ async function createFixture(
   // Astro keeps the content store in its cache, by default in the shared `node_modules`.
   await writeFile(
     join(root, "astro.config.mjs"),
-    `import { defineConfig } from "astro/config";\nimport { topik } from ${JSON.stringify(TOPIK_ASTRO_SOURCE)};\nimport { guidesLoader, ${wikiLoaders} } from "./topik-loaders.mjs";\n${options.server === true ? 'import testAdapter from "./test-adapter.mjs";\n' : ""}export default defineConfig({ cacheDir: "./.cache", base: ${JSON.stringify(options.base ?? "/")}, ${options.server === true ? 'output: "server", adapter: testAdapter(), ' : ""}integrations: [topik({ loaders: [guidesLoader, ${wikiLoaders}] })] });\n`,
+    `import { defineConfig } from "astro/config";\nimport { topik } from ${JSON.stringify(TOPIK_ASTRO_SOURCE)};\nimport { guidesLoader, ${wikiLoaders} } from "./topik-loaders.mjs";\n${options.server === true ? 'import testAdapter from "./test-adapter.mjs";\n' : ""}export default defineConfig({ cacheDir: "./.cache", base: ${JSON.stringify(options.base ?? "/")}, ${options.server === true ? 'output: "server", adapter: testAdapter(), ' : ""}integrations: [topik({ loaders: [guidesLoader, ${options.separate === true ? "wikiLoader] }), topik({ loaders: [secondLoader" : wikiLoaders}] })] });\n`,
   );
   if (options.server === true) {
     await writeFile(

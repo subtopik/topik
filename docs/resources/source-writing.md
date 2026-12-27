@@ -40,6 +40,13 @@ Guide and WikiPage frontmatter supports a stable `id`, `title`,
 Absent, null and empty metadata values have the same meanings as in the resource
 schema. Other frontmatter keys are kept in the file and not interpreted.
 
+A file has one frontmatter block. A `---` directly after it is a horizontal rule,
+and the compiled content spells it `***` when another `---` line follows, so that
+it does not read as frontmatter. Resource content that itself starts with a YAML
+block has no source form: updates, initialization and source addition refuse it
+with `round-trip-mismatch` and write nothing. Remove the block from the content
+first.
+
 ### Persons and Wiki configuration
 
 The project manifest's `persons` contains records with `id`, optional `labels`

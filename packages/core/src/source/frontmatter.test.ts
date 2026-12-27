@@ -430,3 +430,29 @@ test("links are matched to the compiled ones after a second byte order mark", as
     { href: "./b.md", target: "Guide/b" },
   ]);
 });
+
+test.each(["", "\uFEFF", "\uFEFF\uFEFF"])(
+  "a body edit keeps the frontmatter and byte order marks of a file that starts with %j",
+  async (marks) => {
+    const header = `${marks}---\nid: post\ncustom: keep-me\n---\n`;
+    const project = await projectFor(`${header}---\n\nBetween\n\n---\n\n# Post\n`);
+    const document = project.documents.find((entry) => entry.resource === "Guide/post")!;
+    expect(document.body!.start).toBe(encodeSource(header).length);
+    const desired = structuredClone(project.compilation.resources);
+    const guide = desired.find((resource): resource is Guide => resource.type === "Guide")!;
+    guide.spec.content.value += "\nAdded\n";
+    const result = await planSourceUpdates({
+      project,
+      expectedTreeDigest: project.treeDigest,
+      packageCohort: cohort,
+      desiredResources: desired,
+      operations: [{ kind: "update", resource: "Guide/post" }],
+      authority: authority(project),
+    });
+    expect(result.ok, JSON.stringify(result)).toBe(true);
+    if (result.ok)
+      expect(decodeSource(result.plan.changes[0].candidate!.bytes)).toBe(
+        `${header}***\n\nBetween\n\n---\n\n# Post\n\nAdded\n`,
+      );
+  },
+);

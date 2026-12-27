@@ -228,21 +228,30 @@ export async function withSourceScratch<T>(
 
 export function sourceMarkdownSections(bytes: Uint8Array) {
   const raw = decodeSource(bytes);
-  const match = markdownFrontmatter(raw);
+  // Compilation decodes away one byte order mark, so its text can start with a second one.
+  const text = raw.replace(/^\uFEFF/u, "");
+  const offset = (index: number) =>
+    encodeSource(raw.slice(0, raw.length - text.length + index)).length;
+  const match = markdownFrontmatter(text);
+  const content = markdownContent(text);
   if (!match)
     return {
       raw,
-      body: raw.replace(/^\uFEFF/u, ""),
-      bodyRange: { start: raw.startsWith("\uFEFF") ? 3 : 0, end: bytes.length },
+      body: content,
+      content,
+      bodyRange: { start: offset(text.length - content.length), end: bytes.length },
     };
   return {
     raw,
+    /** The body as written in the file. */
     body: match.content,
-    bodyRange: { start: encodeSource(raw.slice(0, match.bodyStart)).length, end: bytes.length },
+    /** The body as compiled, of the same length. */
+    content,
+    bodyRange: { start: offset(match.bodyStart), end: bytes.length },
     frontmatter: match.frontmatter,
     frontmatterRange: {
-      start: encodeSource(raw.slice(0, match.start)).length,
-      end: encodeSource(raw.slice(0, match.end)).length,
+      start: offset(match.start),
+      end: offset(match.end),
     },
   };
 }
@@ -445,9 +454,7 @@ export async function readSourceProject(input: {
           configuration,
         ),
         references: sourceReferences(
-          // Exactly the compiled text, so that links pair up. Compilation decodes away one byte
-          // order mark; `raw` keeps it.
-          markdownContent(markdown.raw.replace(/^\uFEFF/u, "")),
+          markdown.content,
           portable.name,
           compiledReferences.get(resource) ?? new Map(),
           new Set(

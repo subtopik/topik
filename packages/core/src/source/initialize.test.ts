@@ -688,8 +688,9 @@ test("content that starts with its own YAML block is refused, not written as vis
     id,
     title: id,
   });
-  const yaml = "---\nsummary: First\n---\n\n# Content\n";
-  const refused = { ok: false, diagnostics: [{ code: "round-trip-mismatch" }] };
+  // Read as Markdown, the summary would fail with an error of its own.
+  const yaml = '---\nsummary: "{% unknown %} [a](./missing.md)"\n---\n\n# Content\n';
+  const refused = { ok: false, diagnostics: [{ code: "content-unrepresentable" }] };
   const initialize = (value: string) =>
     initializeSourceProject({
       tree: [],

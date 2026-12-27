@@ -5,6 +5,7 @@ import type { WikiPage } from "@topik/schema/wiki-page/v1";
 import type { LoaderContext } from "astro/loaders";
 import { loadTopikSource, missingSourceConfigError } from "./source-watch";
 import {
+  builtTopikNavigation,
   compileTopikAssetLoader,
   requireTopikLoaderName,
   withTopikAssetSnapshot,
@@ -59,12 +60,7 @@ export function topikWikiLoader(options: TopikWikiOptions): TopikAssetLoader & {
           resolvedDir,
           context,
           enhanced.snapshot,
-          async () => {
-            const compiled = await compileTopikAssetLoader(enhanced.loader);
-            if (!compiled.resources.some((resource) => resource.type === "Wiki"))
-              throw missingSourceConfigError(resolvedDir, "wiki.yaml");
-            return compiled;
-          },
+          () => compileTopikAssetLoader(enhanced.loader),
           (compiled) => {
             const pageResources = compiled.resources.filter(
               (resource): resource is WikiPage => resource.type === "WikiPage",
@@ -114,10 +110,11 @@ export function topikWikiLoader(options: TopikWikiOptions): TopikAssetLoader & {
         };
       },
 
-      // The last published navigation; compiled on demand before the first load or after a failed
-      // reload clears it.
+      // The last published navigation, or the one embedded in a built site; compiled on demand
+      // before the first load or after a failed reload clears it.
       getNavigation: async () =>
         publishedNavigation.get(navigationKey) ??
+        builtTopikNavigation(name, resolvedDir) ??
         (await loadCompiledWiki(resolvedDir, assets)).navigation,
     },
     compile,
@@ -142,8 +139,9 @@ async function loadCompiledWiki(
     assets,
   });
   const wiki = resources.find((resource): resource is Wiki => resource.type === "Wiki");
+  if (wiki === undefined) throw missingSourceConfigError(dir, "wiki.yaml");
   return {
-    navigation: wiki?.spec.navigation ?? [],
+    navigation: wiki.spec.navigation ?? [],
     payloads,
     assetSourcePaths,
     resources,

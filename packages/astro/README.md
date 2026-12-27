@@ -74,7 +74,8 @@ section of the assets guide for asset naming.
 
 A wiki loader's `getNavigation()` resolves to the `navigation` tree
 (`WikiNavNode[]`) of its last load, for rendering a sidebar. Before the first
-load, or after a failed reload, it compiles the wiki directory:
+load, or after a failed reload, it compiles the wiki directory, and rejects if
+the directory has no `wiki.yaml`:
 
 ```astro
 ---
@@ -82,6 +83,10 @@ import { wikiLoader } from "../../topik-loaders.mjs";
 const navigation = await wikiLoader.getNavigation();
 ---
 ```
+
+A build embeds the navigation of every wiki loader passed to `topik({ loaders })`,
+so a deployed server needs no source files. The site finds it by loader `name`:
+give each wiki loader its own name.
 
 ## Assets
 

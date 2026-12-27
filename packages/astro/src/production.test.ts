@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import {
   access,
+  appendFile,
   chmod,
   mkdir,
   mkdtemp,
@@ -55,6 +56,29 @@ describe("Astro production Asset delivery", () => {
     expect(html).not.toContain("/assets/sha256/");
     expect(html).not.toContain("hero.png");
     expect(html).not.toContain("manual.pdf");
+    expect(
+      navigationSlugs(await readFile(join(root, "dist/navigation/index.html"), "utf8")),
+    ).toEqual(["intro"]);
+  }, 15_000);
+
+  test("a deployed server reads its navigation from the build, without the source", async () => {
+    const root = await createFixture({ server: true, secondWiki: "other-wiki" });
+    roots.push(root);
+    await buildFixture(root);
+    await rm(join(root, "content"), { recursive: true });
+
+    const page = await fetchNavigation(root);
+    expect(page.status).toBe(200);
+    expect(navigationSlugs(await page.text())).toEqual(["intro", "second"]);
+  }, 15_000);
+
+  test("a deployed server refuses to guess between wikis that share a loader name", async () => {
+    const root = await createFixture({ server: true, secondWiki: "production-wiki" });
+    roots.push(root);
+    await buildFixture(root);
+
+    // Astro logs the error, which names the loader, and answers with an error page.
+    expect((await fetchNavigation(root)).status).toBe(500);
   }, 15_000);
 
   test.each([false, true])(
@@ -294,8 +318,26 @@ describe("Astro production Asset delivery", () => {
   }, 15_000);
 });
 
+/** The page slugs that the fixture's navigation page rendered. */
+function navigationSlugs(html: string): string[] {
+  return [...html.matchAll(/<li>([^<]*)<\/li>/gu)].map((match) => match[1]);
+}
+
+async function fetchNavigation(root: string): Promise<Response> {
+  const server = (await import(
+    `${pathToFileURL(join(root, "dist/server/entry.mjs")).href}?navigation=${Date.now()}`
+  )) as { fetch: (request: Request) => Promise<Response> };
+  return server.fetch(new Request("http://example.test/navigation/"));
+}
+
 async function createFixture(
-  options: { opaqueDownload?: boolean; server?: boolean; base?: string } = {},
+  options: {
+    opaqueDownload?: boolean;
+    server?: boolean;
+    base?: string;
+    /** The loader name of a second wiki. */
+    secondWiki?: string;
+  } = {},
 ): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), "topik-astro-production-"));
   await symlink(WORKSPACE_NODE_MODULES, join(root, "node_modules"), "dir");
@@ -341,13 +383,30 @@ async function createFixture(
     join(root, "topik-loaders.mjs"),
     `import { createProjectAssetNameGenerator } from "@topik/core";\nimport { topikGuidesLoader, topikWikiLoader } from ${JSON.stringify(TOPIK_ASTRO_SOURCE)};\nexport const guidesLoader = topikGuidesLoader({ dir: new URL("./content/guides", import.meta.url).pathname, name: "production-guides", assets: { generateName: createProjectAssetNameGenerator({ projectRoot: new URL("./content", import.meta.url).pathname, projectNamespace: "astro-project" }) } });\nexport const wikiLoader = topikWikiLoader({ dir: new URL("./content/wiki", import.meta.url).pathname, name: "production-wiki", assets: { generateName: createProjectAssetNameGenerator({ projectRoot: new URL("./content", import.meta.url).pathname, projectNamespace: "astro-project" }) } });\n`,
   );
+  if (options.secondWiki !== undefined) {
+    await mkdir(join(root, "content/second"));
+    await writeFile(
+      join(root, "content/second/wiki.yaml"),
+      "id: second\ntitle: Second\nnavigation:\n  - second\n",
+    );
+    await writeFile(join(root, "content/second/second.md"), "# Second\n");
+    await appendFile(
+      join(root, "topik-loaders.mjs"),
+      `export const secondLoader = topikWikiLoader({ dir: new URL("./content/second", import.meta.url).pathname, name: ${JSON.stringify(options.secondWiki)} });\n`,
+    );
+  }
+  const wikiLoaders = options.secondWiki === undefined ? "wikiLoader" : "wikiLoader, secondLoader";
+  await writeFile(
+    join(root, "src/pages/navigation.astro"),
+    `---\nimport { ${wikiLoaders} } from "../../topik-loaders.mjs";\nconst nodes = (await Promise.all([${wikiLoaders}].map((loader) => loader.getNavigation()))).flat();\n---\n<ul>{nodes.map((node) => <li>{node.slug}</li>)}</ul>\n`,
+  );
   await writeFile(
     join(root, "src/content.config.mjs"),
     `import { defineCollection } from "astro:content";\nimport { guidesLoader, wikiLoader } from "../topik-loaders.mjs";\nexport const collections = { guides: defineCollection({ loader: guidesLoader }), wiki: defineCollection({ loader: wikiLoader }) };\n`,
   );
   await writeFile(
     join(root, "astro.config.mjs"),
-    `import { defineConfig } from "astro/config";\nimport { topik } from ${JSON.stringify(TOPIK_ASTRO_SOURCE)};\nimport { guidesLoader, wikiLoader } from "./topik-loaders.mjs";\n${options.server === true ? 'import testAdapter from "./test-adapter.mjs";\n' : ""}export default defineConfig({ base: ${JSON.stringify(options.base ?? "/")}, ${options.server === true ? 'output: "server", adapter: testAdapter(), ' : ""}integrations: [topik({ loaders: [guidesLoader, wikiLoader] })] });\n`,
+    `import { defineConfig } from "astro/config";\nimport { topik } from ${JSON.stringify(TOPIK_ASTRO_SOURCE)};\nimport { guidesLoader, ${wikiLoaders} } from "./topik-loaders.mjs";\n${options.server === true ? 'import testAdapter from "./test-adapter.mjs";\n' : ""}export default defineConfig({ base: ${JSON.stringify(options.base ?? "/")}, ${options.server === true ? 'output: "server", adapter: testAdapter(), ' : ""}integrations: [topik({ loaders: [guidesLoader, ${wikiLoaders}] })] });\n`,
   );
   if (options.server === true) {
     await writeFile(

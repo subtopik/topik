@@ -297,6 +297,17 @@ describe("topikWikiLoader", () => {
     }
   });
 
+  test("navigation of a directory without a wiki.yaml is an error, not an empty tree", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "topik-astro-wiki-missing-"));
+    try {
+      await expect(topikWikiLoader({ dir, name: "missing" }).getNavigation()).rejects.toThrow(
+        `No wiki.yaml found in ${dir}`,
+      );
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   test("scopes published navigation by source directory and clears it on failed reloads", async () => {
     const root = await mkdtemp(join(tmpdir(), "topik-astro-wiki-scope-"));
     const dirA = join(root, "wiki-a");

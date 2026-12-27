@@ -9,6 +9,7 @@ import {
   assertTopikAssetLoaders,
   collectTopikAssetPayloads,
   collectTopikAssetUrls,
+  collectTopikNavigation,
   findTopikAssetPayload,
   refreshTopikAssetSnapshots,
   setTopikAssetBase,
@@ -150,14 +151,15 @@ function snapshotPlugin(loaders: readonly TopikAssetLoader[], base: string) {
         isTopikDownloadOnlyMediaType(payload.mediaType),
       ]);
       const urls = [...collectTopikAssetUrls(loaders)];
-      return `const decode = (value) => Uint8Array.from(atob(value), (character) => character.charCodeAt(0));\nexport const topikAssetPayloads = new Map(${JSON.stringify(records)}.map(([path, mediaType, size, bytes, attachment]) => [path, { bytes: decode(bytes), mediaType, size, attachment }]));\nexport const topikAssetUrls = new Map(${JSON.stringify(urls)});\n`;
+      return `const decode = (value) => Uint8Array.from(atob(value), (character) => character.charCodeAt(0));\nexport const topikAssetPayloads = new Map(${JSON.stringify(records)}.map(([path, mediaType, size, bytes, attachment]) => [path, { bytes: decode(bytes), mediaType, size, attachment }]));\nexport const topikAssetUrls = new Map(${JSON.stringify(urls)});\nexport const topikNavigation = ${JSON.stringify(collectTopikNavigation(loaders))};\n`;
     },
   };
 }
 
 function productionMiddlewareSource(base: string): string {
-  return `import { topikAssetPayloads, topikAssetUrls } from ${JSON.stringify(VIRTUAL_SNAPSHOT_ID)};
+  return `import { topikAssetPayloads, topikAssetUrls, topikNavigation } from ${JSON.stringify(VIRTUAL_SNAPSHOT_ID)};
 globalThis[Symbol.for("@topik/astro/runtime-asset-urls")] = topikAssetUrls;
+globalThis[Symbol.for("@topik/astro/runtime-navigation")] = topikNavigation;
 const pattern = /^\\/blobs\\/[0-9a-f]{64}$/u;
 // The same parser as topik dev, embedded because this module does not import core.
 const parseByteRange = ${parseTopikByteRange.toString()};

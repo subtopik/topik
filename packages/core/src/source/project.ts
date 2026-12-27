@@ -38,7 +38,7 @@ import { sourceCourseContext } from "./course";
 import { SourceTreeError } from "./diagnostics";
 import { isSourceNonPageReference, sourcePathInventory } from "../reference-paths";
 import { parseMarkdownFrontmatter } from "../compile/shared";
-import { markdownFrontmatter, standaloneBody } from "../compile/frontmatter";
+import { markdownContent, markdownFrontmatter } from "../compile/frontmatter";
 import corePackage from "../../package.json" with { type: "json" };
 import {
   decodeSource,
@@ -445,8 +445,9 @@ export async function readSourceProject(input: {
           configuration,
         ),
         references: sourceReferences(
-          // As compiled: only a body whose frontmatter was removed is respelled.
-          markdown.frontmatter === undefined ? markdown.body : standaloneBody(markdown.body),
+          // Exactly the compiled text, so that links pair up. Compilation decodes away one byte
+          // order mark; `raw` keeps it.
+          markdownContent(markdown.raw.replace(/^\uFEFF/u, "")),
           portable.name,
           compiledReferences.get(resource) ?? new Map(),
           new Set(

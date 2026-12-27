@@ -12,7 +12,7 @@ import type { SourceResource } from "../resource";
 import { validateResources } from "../validate";
 import { PublicCompileError } from "./public-errors";
 import { parseSafeConfigurationYaml } from "./config";
-import { markdownFrontmatter, standaloneBody } from "./frontmatter";
+import { markdownContent, markdownFrontmatter } from "./frontmatter";
 
 export interface CompileResult {
   /** Present for manifest compilation, in declaration order. */
@@ -100,10 +100,10 @@ export function parseMarkdownFrontmatter(
   bodyLineOffset: number;
 } {
   const match = markdownFrontmatter(raw);
+  const content = markdownContent(raw);
   if (!match) {
-    return { frontmatter: {}, content: raw.replace(/^\uFEFF/u, ""), bodyLineOffset: 0 };
+    return { frontmatter: {}, content, bodyLineOffset: 0 };
   }
-  const content = standaloneBody(match.content);
   const bodyLineOffset = raw.slice(0, match.bodyStart).match(/\r\n|\r|\n/g)?.length ?? 0;
 
   try {

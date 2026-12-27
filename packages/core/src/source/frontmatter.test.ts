@@ -407,9 +407,26 @@ test.each(["\n", "\r\n"])(
   },
 );
 
-test("a second byte order mark does not expose frontmatter as content", async () => {
-  const raw = '\uFEFF\uFEFF---\nid: post\ndescription: "{% unknown %}"\n---\n# Post\n';
-  const project = await projectFor(raw);
-  const guide = project.compilation.resources.find((resource) => resource.type === "Guide")!;
-  expect(guide).toMatchObject({ name: "post", spec: { content: { value: "# Post\n" } } });
+test("links are matched to the compiled ones after a second byte order mark", async () => {
+  const project = await readSourceProject({
+    tree: [
+      file(
+        ".topik.yaml",
+        "version: 1\nnamespace: test\nsources: [{kind: collection, config: collection.yaml}]\n",
+      ),
+      file("collection.yaml", "id: docs\ntitle: Docs\n"),
+      file(
+        "post.md",
+        '\uFEFF\uFEFF---\nid: post\ndescription: "{% unknown %}"\n---\n---\n\n[A](./a.md)\n\n[B](./b.md)\n\n---\n',
+      ),
+      file("a.md", "---\nid: a\n---\n# A\n"),
+      file("b.md", "---\nid: b\n---\n# B\n"),
+    ],
+  });
+  expect(
+    project.documents.find((document) => document.resource === "Guide/post")!.references,
+  ).toMatchObject([
+    { href: "./a.md", target: "Guide/a" },
+    { href: "./b.md", target: "Guide/b" },
+  ]);
 });

@@ -17,11 +17,13 @@ export function markdownFrontmatter(raw: string) {
 }
 
 /**
- * The body as a document of its own. Readers of a compiled Resource cannot know that its
- * frontmatter was removed, so a body that opens with `---` and has another `---` line later would
- * read as frontmatter again. Spell that first rule `***`; it is as long, so offsets still match
- * the file.
+ * The compiled content of a Markdown file: its body, as a document of its own. Readers of a
+ * Resource cannot know that its frontmatter was removed, so a body that opens with `---` and has
+ * another `---` line later would read as frontmatter again. That first rule is spelled `***`; it
+ * is as long, so offsets still match the file.
  */
-export function standaloneBody(body: string): string {
-  return markdownFrontmatter(body) ? body.replace("---", "***") : body;
+export function markdownContent(raw: string): string {
+  const match = markdownFrontmatter(raw);
+  if (!match) return raw.replace(/^\uFEFF/u, "");
+  return markdownFrontmatter(match.content) ? match.content.replace("---", "***") : match.content;
 }

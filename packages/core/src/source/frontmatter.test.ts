@@ -1,3 +1,4 @@
+import { compileTopikContent } from "@topik/content";
 import { expect, test } from "vite-plus/test";
 import type { Guide } from "@topik/schema/guide/v1";
 import { readSourceProject, sourceMarkdownSections, type SourceProject } from "./project";
@@ -348,5 +349,60 @@ test.each(
     const written = edited.plan.candidate.tree.find((entry) => entry.path === "post.md")!.bytes;
     expect(decodeSource(written)).toBe(raw.replace("title: Authored Title", 'title: "Edited"'));
     expect(edited.plan.candidate.compilation.resources).toEqual(desired);
+  },
+);
+
+test.each(["\n", "\r\n"])(
+  "text between two rules that open the body is compiled and kept by edits, with %j",
+  async (eol) => {
+    const lines = (...text: string[]) => text.map((line) => line + eol).join("");
+    const header = lines("---", "id: post", "title: Post", "---");
+    const body = lines("---", "", "See [other](./other.md).", "", "---", "", "After");
+    const project = await readSourceProject({
+      tree: [
+        file(
+          ".topik.yaml",
+          "version: 1\nnamespace: test\nsources: [{kind: collection, config: collection.yaml}]\n",
+        ),
+        file("collection.yaml", "id: docs\ntitle: Docs\n"),
+        file("post.md", header + body),
+        file("other.md", "---\nid: other\n---\n# Other\n"),
+      ],
+    });
+    const post = (resources: typeof project.compilation.resources) =>
+      resources.find(
+        (resource): resource is Guide => resource.type === "Guide" && resource.name === "post",
+      )!;
+    const rendered = compileTopikContent(post(project.compilation.resources).spec.content.value);
+    expect(rendered.ok && JSON.stringify(rendered.tree)).toMatch(/"other".*"After"/u);
+    expect(
+      project.documents.find((document) => document.resource === "Guide/post")!.references,
+    ).toMatchObject([{ target: "Guide/other" }]);
+
+    const edited = async (change: (guide: Guide) => void) => {
+      const desired = structuredClone(project.compilation.resources);
+      change(post(desired));
+      const result = await planSourceUpdates({
+        project,
+        expectedTreeDigest: project.treeDigest,
+        packageCohort: cohort,
+        desiredResources: desired,
+        operations: [{ kind: "update", resource: "Guide/post" }],
+        authority: authority(project),
+      });
+      expect(result.ok, JSON.stringify(result)).toBe(true);
+      return result.ok
+        ? result.plan.changes.map((entry) => decodeSource(entry.candidate!.bytes))
+        : [];
+    };
+    expect(await edited(() => {})).toEqual([]);
+    expect(await edited((guide) => (guide.spec.title = "Edited"))).toEqual([
+      header.replace("title: Post", 'title: "Edited"') + body,
+    ]);
+    expect(
+      await edited((guide) => {
+        guide.spec.content.value = guide.spec.content.value.replace("After", "Changed");
+      }),
+    ).toEqual([header + body.replace("---", "***").replace("After", "Changed")]);
   },
 );

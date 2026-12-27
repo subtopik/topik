@@ -15,3 +15,13 @@ export function markdownFrontmatter(raw: string) {
     bodyStart: match[0].length,
   };
 }
+
+/**
+ * The body as a document of its own. Readers of a compiled Resource cannot know that its
+ * frontmatter was removed, so a body that opens with `---` and has another `---` line later would
+ * read as frontmatter again. Spell that first rule `***`; it is as long, so offsets still match
+ * the file.
+ */
+export function standaloneBody(body: string): string {
+  return markdownFrontmatter(body) ? body.replace("---", "***") : body;
+}

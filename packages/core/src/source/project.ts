@@ -38,7 +38,7 @@ import { sourceCourseContext } from "./course";
 import { SourceTreeError } from "./diagnostics";
 import { isSourceNonPageReference, sourcePathInventory } from "../reference-paths";
 import { parseMarkdownFrontmatter } from "../compile/shared";
-import { markdownFrontmatter } from "../compile/frontmatter";
+import { markdownFrontmatter, standaloneBody } from "../compile/frontmatter";
 import corePackage from "../../package.json" with { type: "json" };
 import {
   decodeSource,
@@ -445,7 +445,7 @@ export async function readSourceProject(input: {
           configuration,
         ),
         references: sourceReferences(
-          markdown.body,
+          standaloneBody(markdown.body),
           portable.name,
           compiledReferences.get(resource) ?? new Map(),
           new Set(

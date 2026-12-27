@@ -168,15 +168,17 @@ function snapshotPlugin(loaders: readonly TopikAssetLoader[], base: string) {
  * would come too late for `getStaticPaths()` and be shared by every built site in one process.
  */
 function navigationPlugin(loaders: readonly TopikAssetLoader[]) {
-  let siteLoaders = loaders;
+  const collect = () => collectTopikNavigation(loaders);
+  let collectors = [collect];
   return {
     name: NAVIGATION_PLUGIN,
-    api: { loaders },
-    // A site can register several integrations, but the loader module takes one binding.
+    api: { collect },
+    // A site can register several integrations, but the loader module takes one binding. Each one
+    // collects for itself: it may come from another copy of this package.
     configResolved(config: { plugins: readonly { name: string; api?: unknown }[] }) {
-      siteLoaders = config.plugins
+      collectors = config.plugins
         .filter((plugin) => plugin.name === NAVIGATION_PLUGIN)
-        .flatMap((plugin) => (plugin.api as { loaders: readonly TopikAssetLoader[] }).loaders);
+        .map((plugin) => (plugin.api as { collect: typeof collect }).collect);
     },
     // Only a bundled loader module can carry the navigation, also in Astro's own environments.
     configEnvironment(name: string) {
@@ -187,7 +189,12 @@ function navigationPlugin(loaders: readonly TopikAssetLoader[]) {
     },
     load(id: string) {
       if (id !== RESOLVED_VIRTUAL_NAVIGATION_ID) return undefined;
-      return `export default ${JSON.stringify(collectTopikNavigation(siteLoaders))};\n`;
+      const records = new Map(
+        collectors
+          .flatMap((collector) => collector())
+          .map((record) => [JSON.stringify([record.name, record.sourceRoot]), record]),
+      );
+      return `export default ${JSON.stringify([...records.values()])};\n`;
     },
     transform(code: string) {
       if (!code.includes(`typeof ${NAVIGATION_BINDING}`)) return undefined;

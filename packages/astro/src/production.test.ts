@@ -3,6 +3,7 @@ import {
   access,
   appendFile,
   chmod,
+  cp,
   mkdir,
   mkdtemp,
   readFile,
@@ -361,7 +362,7 @@ async function createFixture(
     base?: string;
     /** The loader name of a second wiki. */
     secondWiki?: string;
-    /** Register the second wiki in an integration of its own. */
+    /** Register the second wiki in an integration of its own, next to one from another package copy. */
     separate?: boolean;
   } = {},
 ): Promise<string> {
@@ -437,10 +438,17 @@ async function createFixture(
     join(root, "src/content.config.mjs"),
     `import { defineCollection } from "astro:content";\nimport { guidesLoader, wikiLoader } from "../topik-loaders.mjs";\nexport const collections = { guides: defineCollection({ loader: guidesLoader }), wiki: defineCollection({ loader: wikiLoader }) };\n`,
   );
+  // A second copy of the package has a loader registry of its own.
+  const copyImport = `import { topik as topikCopy, topikWikiLoader as copyWikiLoader } from "./package-copy/index.ts";\nconst copyLoader = copyWikiLoader({ dir: new URL("./content/second", import.meta.url).pathname, name: "copy" });\n`;
+  if (options.separate === true)
+    await cp(import.meta.dirname, join(root, "package-copy"), {
+      recursive: true,
+      filter: (path) => !path.includes("__fixtures__") && !path.endsWith(".test.ts"),
+    });
   // Astro keeps the content store in its cache, by default in the shared `node_modules`.
   await writeFile(
     join(root, "astro.config.mjs"),
-    `import { defineConfig } from "astro/config";\nimport { topik } from ${JSON.stringify(TOPIK_ASTRO_SOURCE)};\nimport { guidesLoader, ${wikiLoaders} } from "./topik-loaders.mjs";\n${options.server === true ? 'import testAdapter from "./test-adapter.mjs";\n' : ""}export default defineConfig({ cacheDir: "./.cache", base: ${JSON.stringify(options.base ?? "/")}, ${options.server === true ? 'output: "server", adapter: testAdapter(), ' : ""}integrations: [topik({ loaders: [guidesLoader, ${options.separate === true ? "wikiLoader] }), topik({ loaders: [secondLoader" : wikiLoaders}] })] });\n`,
+    `import { defineConfig } from "astro/config";\nimport { topik } from ${JSON.stringify(TOPIK_ASTRO_SOURCE)};\nimport { guidesLoader, ${wikiLoaders} } from "./topik-loaders.mjs";\n${options.separate === true ? copyImport : ""}${options.server === true ? 'import testAdapter from "./test-adapter.mjs";\n' : ""}export default defineConfig({ cacheDir: "./.cache", base: ${JSON.stringify(options.base ?? "/")}, ${options.server === true ? 'output: "server", adapter: testAdapter(), ' : ""}integrations: [topik({ loaders: [guidesLoader, ${options.separate === true ? "wikiLoader] }), topikCopy({ loaders: [copyLoader] }), topik({ loaders: [wikiLoader, secondLoader" : wikiLoaders}] })] });\n`,
   );
   if (options.server === true) {
     await writeFile(

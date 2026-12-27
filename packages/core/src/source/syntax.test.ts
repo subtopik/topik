@@ -1,9 +1,10 @@
-import { expect, test } from "vite-plus/test";
+import { describe, expect, test } from "vite-plus/test";
 import {
   decodeSource,
   encodeSource,
   inspectSourceSyntax,
   patchSourceFields,
+  patchSourceSequence,
   replaySourceByteEdits,
   utf8Offsets,
 } from "./syntax";
@@ -150,4 +151,36 @@ test("a field and a nested key added at the same offset keep the nested key insi
       );
       expect(replaySourceByteEdits(encodeSource(raw), result.edits)).toEqual(result.bytes);
     }
+});
+
+describe("a nested block that ends in a comment leaves the next line's indentation alone", () => {
+  const patched = (raw: string, updates: Record<string, unknown>) =>
+    decodeSource(patchSourceFields(raw, updates).bytes);
+
+  test.each(["\n", "\r\n"])("map entries, with line break %j", (eol) => {
+    const lines = (...text: string[]) => text.map((line) => line + eol).join("");
+    const raw = lines("a:", "  b:", "    c:", "      - 1", "      # x", "    # y", "", "  d: 2");
+    expect(patched(raw, { "a/b": undefined })).toBe(lines("a:", "  d: 2"));
+    expect(patched(raw, { "a/b": { z: 9 } })).toBe(lines("a:", "  b:", "    z: 9", "  d: 2"));
+    expect(patched(raw, { "a/b/n": 1 })).toBe(
+      lines("a:", "  b:", "    c:", "      - 1", "      # x", "    # y", "", "    n: 1", "  d: 2"),
+    );
+  });
+
+  test("sequence items", () => {
+    const first = "  - id: one\n    pages:\n      - a\n      # - draft\n";
+    const second = "  - id: two\n    pages:\n      - b\n";
+    const raw = `modules:\n${first}${second}`;
+    const edits = patchSourceSequence(raw, "modules", [], ["modules/one"]);
+    expect(decodeSource(replaySourceByteEdits(encodeSource(raw), edits))).toBe(
+      `modules:\n${second}`,
+    );
+    expect(patched(raw, { "modules/one/title": "One" })).toBe(
+      `modules:\n${first}    title: One\n${second}`,
+    );
+  });
+
+  test("a last line of spaces", () => {
+    expect(patched("a:\n  b: 1\n  # x\n  ", { n: 1 })).toBe("a:\n  b: 1\n  # x\nn: 1\n  ");
+  });
 });

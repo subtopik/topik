@@ -225,6 +225,19 @@ test("a Person is created in and deleted from the manifest", async () => {
   expect(changed(removed)).toEqual({ ".topik.yaml": withAda });
 });
 
+test("a Person whose record ends in a comment is deleted without its neighbor's indentation", async () => {
+  const bob = "  - id: bob\n    spec:\n      name: Bob\n      # on leave\n";
+  const eve = "  - id: eve\n    spec:\n      name: Eve\n";
+  const removed = await planPersons(await projectWith(withAda + bob + eve), (desired) => {
+    desired.splice(
+      desired.findIndex((resource) => resource.name === "bob"),
+      1,
+    );
+    return [{ kind: "delete", resource: "Person/bob" }];
+  });
+  expect(changed(removed)).toEqual({ ".topik.yaml": withAda + eve });
+});
+
 test("adding the first Guide author writes block YAML in the manifest and frontmatter", async () => {
   const bare =
     "version: 1\nnamespace: examples/persons\nsources:\n  - kind: collection\n    config: blog/collection.yaml\n";

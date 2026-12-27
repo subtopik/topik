@@ -304,6 +304,31 @@ test.each([
   }
 });
 
+test("deleting a Wiki group whose children end in a comment keeps the next entry", async () => {
+  const group =
+    "  - type: group\n    title: Group\n    children:\n      - third\n      # - draft\n";
+  const { result, written } = await plan(
+    wiki(`navigation:\n  - home\n${group}  - other\n`),
+    (desired) => {
+      desired.splice(
+        desired.findIndex((resource) => resource.name === "third"),
+        1,
+      );
+      const navigation = wikiOf(desired).spec.navigation as WikiNavNode[];
+      navigation.splice(
+        navigation.findIndex((node) => node.type === "group"),
+        1,
+      );
+      return [
+        { kind: "delete", resource: "WikiPage/third" },
+        { kind: "update", resource: "Wiki/docs" },
+      ];
+    },
+  );
+  expect(result.ok, JSON.stringify(result)).toBe(true);
+  expect(written("wiki.yaml")).toBe("id: docs\ntitle: Docs\nnavigation:\n  - home\n  - other\n");
+});
+
 test("creating a Wiki page appends one navigation item and keeps existing entries", async () => {
   const { result, written } = await plan(
     wiki("navigation:\n  - home\n  - other # keep\n  - third\n"),

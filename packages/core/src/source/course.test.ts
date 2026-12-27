@@ -1193,3 +1193,13 @@ test("a module whose page list ends in a comment can be changed and deleted", as
       config.replace(commented, ""),
     );
 });
+
+test("only a mapping offers anchors for absent theme fields", async () => {
+  const anchors = async (theme: string) =>
+    (await courseProject(`${rawConfig}theme: ${theme}\n`)).configurations
+      .find((config) => config.path === "lessons/course.yaml")!
+      .fields.filter((field) => !field.value && /^theme\/\w/.test(field.selector))
+      .map((field) => field.selector);
+  expect(await anchors("[a, b]")).toEqual([]);
+  expect(await anchors("{ a: b }")).toEqual(["theme/colors", "theme/appearance"]);
+});

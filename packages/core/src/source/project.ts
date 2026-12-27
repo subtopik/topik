@@ -285,8 +285,9 @@ export async function readSourceProject(input: {
       ["theme/colors/", ["primary", "light", "dark"]],
       ["theme/appearance/", ["default"]],
     ] as const) {
-      const insertion = syntax.fields.get(`${prefix}+`)?.insertion;
-      if (insertion === undefined) continue;
+      // A sequence has the same `+` selector, but no keys.
+      if (!syntax.maps.has(prefix)) continue;
+      const { insertion } = syntax.fields.get(`${prefix}+`)!;
       for (const key of keys)
         if (!syntax.fields.has(`${prefix}${key}`))
           fields.push({ selector: `${prefix}${key}`, insertion });

@@ -74,11 +74,14 @@ function flowInsertionPadding(raw: string, offset: number, indent: number): stri
 /**
  * The end of a block collection or entry. After a trailing comment, the parser's end offset
  * includes the indentation of the next, less indented line. That indentation belongs to the
- * next entry, so such an end moves back to the start of its line.
+ * next entry, so such an end moves back to the start of its line. Spaces that end the text
+ * indent nothing and can be the content of a block scalar, so they stay.
  */
 function blockEnd(raw: string, end: number): number {
-  const lineStart = raw.lastIndexOf("\n", end - 1) + 1;
-  return lineStart > 0 && /^ +$/.test(raw.slice(lineStart, end)) ? lineStart : end;
+  if (end === raw.length) return end;
+  let start = end;
+  while (raw[start - 1] === " ") start--;
+  return raw[start - 1] === "\n" ? start : end;
 }
 export const sourceHash = (bytes: Uint8Array): string =>
   createHash("sha256").update(bytes).digest("hex");

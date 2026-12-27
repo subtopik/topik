@@ -122,6 +122,14 @@ test("inspecting a large configuration stays linear in its size", () => {
   expect(performance.now() - started).toBeLessThan(5_000);
 });
 
+test("inspecting a large collection on one line stays linear in its size", () => {
+  const raw = `{${Array.from({ length: 100_000 }, (_, index) => `"k${index}":1`).join(",")}}`;
+  const started = performance.now();
+  inspectSourceSyntax(raw, true);
+  // Scanning back to the line start for every entry took over ten seconds at this size.
+  expect(performance.now() - started).toBeLessThan(5_000);
+});
+
 test("nested YAML insertions keep ambiguous strings, shared values and CRLF intact", () => {
   const raw = "persons:\r\n  - id: ada # keep\r\n    spec:\r\n      name: Ada\r\n";
   const labels = { true: "0123", note: "first\n---\nlast", role: "a: b # c", text: "a\u2028b" };
@@ -180,7 +188,10 @@ describe("a nested block that ends in a comment leaves the next line's indentati
     );
   });
 
-  test("a last line of spaces", () => {
-    expect(patched("a:\n  b: 1\n  # x\n  ", { n: 1 })).toBe("a:\n  b: 1\n  # x\nn: 1\n  ");
+  test("spaces that end the text stay in their block scalar", () => {
+    const raw = "title: Page\ncustom: |-\n  abc\n    ";
+    const written = patched(raw, { description: "Added" });
+    expect(written).toBe(`${raw}\ndescription: Added\n`);
+    expect(inspectSourceSyntax(written).value.custom).toBe("abc\n  ");
   });
 });

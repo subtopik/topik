@@ -406,3 +406,10 @@ test.each(["\n", "\r\n"])(
     ).toEqual([header + body.replace("---", "***").replace("After", "Changed")]);
   },
 );
+
+test("a second byte order mark does not expose frontmatter as content", async () => {
+  const raw = '\uFEFF\uFEFF---\nid: post\ndescription: "{% unknown %}"\n---\n# Post\n';
+  const project = await projectFor(raw);
+  const guide = project.compilation.resources.find((resource) => resource.type === "Guide")!;
+  expect(guide).toMatchObject({ name: "post", spec: { content: { value: "# Post\n" } } });
+});

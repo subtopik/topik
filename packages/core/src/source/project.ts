@@ -445,7 +445,8 @@ export async function readSourceProject(input: {
           configuration,
         ),
         references: sourceReferences(
-          standaloneBody(markdown.body),
+          // As compiled: only a body whose frontmatter was removed is respelled.
+          markdown.frontmatter === undefined ? markdown.body : standaloneBody(markdown.body),
           portable.name,
           compiledReferences.get(resource) ?? new Map(),
           new Set(

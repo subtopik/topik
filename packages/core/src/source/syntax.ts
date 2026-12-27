@@ -70,6 +70,19 @@ function flowInsertionPadding(raw: string, offset: number, indent: number): stri
   const line = raw.slice(raw.lastIndexOf("\n", offset - 1) + 1, offset);
   return /^ *$/.test(line) ? " ".repeat(Math.max(0, indent + 1 - line.length)) : "";
 }
+
+/**
+ * The end of a block collection or entry. After a trailing comment, the parser's end offset
+ * includes the indentation of the next, less indented line. That indentation belongs to the
+ * next entry, so such an end moves back to the start of its line. Spaces that end the text
+ * indent nothing and can be the content of a block scalar, so they stay.
+ */
+function blockEnd(raw: string, end: number): number {
+  if (end === raw.length) return end;
+  let start = end;
+  while (raw[start - 1] === " ") start--;
+  return raw[start - 1] === "\n" ? start : end;
+}
 export const sourceHash = (bytes: Uint8Array): string =>
   createHash("sha256").update(bytes).digest("hex");
 export const encodeSource = (text: string): Uint8Array => new TextEncoder().encode(text);
@@ -194,6 +207,11 @@ export function inspectSourceSyntax(raw: string, json = false) {
     start: byte(start),
     end: byte(end),
   });
+  const valueSpan = (node: Node) => {
+    const [start, end] = node.range!;
+    const block = (isMap(node) || isSeq(node)) && !node.flow;
+    return range(start, block ? blockEnd(raw, end) : end);
+  };
   const fields = new Map<string, SourceFieldEvidence>();
   const values = new Map<string, unknown>();
   const maps = new Map<string, YAMLMap>();
@@ -214,7 +232,7 @@ export function inspectSourceSyntax(raw: string, json = false) {
     // Keep the parent value/record inspectable without inventing nested anchors.
     if (map.flow && map.srcToken?.type !== "flow-collection") return;
     const delimiters = map.flow ? flowDelimiters(map) : undefined;
-    const insertionChar = delimiters?.insertion ?? map.range[1];
+    const insertionChar = delimiters?.insertion ?? blockEnd(raw, map.range[1]);
     const flow: FlowSyntax | undefined = delimiters
       ? {
           padding: flowInsertionPadding(raw, insertionChar, delimiters.indent),
@@ -240,7 +258,7 @@ export function inspectSourceSyntax(raw: string, json = false) {
       const value = pair.value as Node;
       const valueRange = value.range!;
       let entryStart = pair.key.range[0];
-      let entryEnd = valueRange[2];
+      let entryEnd = blockEnd(raw, valueRange[2]);
       values.set(selector, value.toJSON());
       if (delimiters && flow) {
         entryStart = delimiters.starts[index] ?? entryStart;
@@ -275,7 +293,7 @@ export function inspectSourceSyntax(raw: string, json = false) {
       }
       fields.set(selector, {
         selector,
-        value: range(valueRange[0], valueRange[1]),
+        value: valueSpan(value),
         entry: range(entryStart, entryEnd),
         insertion: byte(insertionChar),
       });
@@ -286,7 +304,7 @@ export function inspectSourceSyntax(raw: string, json = false) {
   const inspectSequence = (sequence: import("yaml").YAMLSeq, selector: string) => {
     sequences.set(selector, sequence);
     const delimiters = sequence.flow ? flowDelimiters(sequence) : undefined;
-    const insertionChar = delimiters?.insertion ?? sequence.range![1];
+    const insertionChar = delimiters?.insertion ?? blockEnd(raw, sequence.range![1]);
     const flow: FlowSyntax | undefined = delimiters
       ? {
           padding: flowInsertionPadding(raw, insertionChar, delimiters.indent),
@@ -306,7 +324,7 @@ export function inspectSourceSyntax(raw: string, json = false) {
       if (identity === undefined) continue;
       const itemSelector = `${selector}/${identity}`;
       let start = child.range[0];
-      let end = child.range[2];
+      let end = blockEnd(raw, child.range[2]);
       if (delimiters && flow) {
         start = delimiters.starts[index] ?? start;
         end = child.range[1];
@@ -330,9 +348,9 @@ export function inspectSourceSyntax(raw: string, json = false) {
       }
       fields.set(itemSelector, {
         selector: itemSelector,
-        value: range(child.range[0], child.range[1]),
+        value: valueSpan(child),
         entry: range(start, end),
-        insertion: byte(sequence.range![1]),
+        insertion: byte(sequence.flow ? sequence.range![1] : insertionChar),
       });
       values.set(itemSelector, child.toJSON());
       if (isMap(child)) inspectMap(child, `${itemSelector}/`);

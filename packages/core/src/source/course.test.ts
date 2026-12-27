@@ -26,14 +26,14 @@ const file = (path: string, text: string): SourceTreeFile => ({
 });
 const rawConfig = `# Course configuration\nid: fundamentals\ntitle: Fundamentals # retain\nslug: fundamentals\ndescription: null\nlabels: { audience: beginner }\nauthors: [alice]\nmodules:\n  - id: basics\n    title: Basics # retain module comment\n    slug: basics\n    description: null\n    labels: { level: introductory }\n    pages:\n      - pages/intro # retain membership comment\n      - pages/target\n    customModule: retain\n  - id: advanced\n    title: Advanced\n    slug: advanced\n    pages: []\n    customModule: exact\ncustom: { exact: unchanged }\n`;
 
-async function courseProject(): Promise<SourceProject> {
+async function courseProject(config = rawConfig): Promise<SourceProject> {
   return readSourceProject({
     tree: [
       file(
         ".topik.yaml",
         'version: 1\nnamespace: example/course\nsources: [{kind: course, config: lessons/course.yaml}]\npersons:\n  - id: alice\n    labels: { role: author }\n    spec: { name: Alice, email: alice@example.test, bio: "A teacher" }\n',
       ),
-      file("lessons/course.yaml", rawConfig),
+      file("lessons/course.yaml", config),
       file(
         "lessons/pages/intro.md",
         "---\nid: intro\ntitle: Intro\nslug: start\nauthors: [alice]\nlabels: { edition: first }\ncustom: unchanged\n---\n# Intro\n\n[Details](./target.md?view=full#details)\n",
@@ -1153,4 +1153,53 @@ test("planning resolves Course navigation a fixed number of times, however many 
     return vi.mocked(resolveCourseNavigation).mock.calls.length;
   };
   expect(await planWithLinks(10)).toBe(await planWithLinks(1));
+});
+
+test("a module whose page list ends in a comment can be changed and deleted", async () => {
+  const basics = rawConfig.slice(
+    rawConfig.indexOf("  - id: basics"),
+    rawConfig.indexOf("  - id: advanced"),
+  );
+  const commented = basics
+    .replace("    description: null\n", "")
+    .replace("    customModule: retain\n", "      # - pages/draft\n");
+  const config = rawConfig.replace(basics, commented);
+  const project = await courseProject(config);
+
+  const described = structuredClone(project.compilation.resources);
+  resource(described, "CourseModule", "basics").spec.description = "First steps";
+  const updated = await plan(project, described, [
+    { kind: "update", resource: "CourseModule/basics" },
+  ]);
+  expect(updated.ok, JSON.stringify(updated)).toBe(true);
+  if (updated.ok)
+    expect(rawFile(updated.plan.candidate, "lessons/course.yaml")).toBe(
+      config.replace(commented, `${commented}    description: First steps\n`),
+    );
+
+  const remaining = structuredClone(project.compilation.resources).filter(
+    ({ type, name }) => type !== "CoursePage" && !(type === "CourseModule" && name === "basics"),
+  );
+  resource(remaining, "Course").spec.modules = ["advanced"];
+  const removed = await plan(project, remaining, [
+    { kind: "update", resource: "Course/fundamentals" },
+    { kind: "delete", resource: "CourseModule/basics" },
+    { kind: "delete", resource: "CoursePage/intro" },
+    { kind: "delete", resource: "CoursePage/target" },
+  ]);
+  expect(removed.ok, JSON.stringify(removed)).toBe(true);
+  if (removed.ok)
+    expect(rawFile(removed.plan.candidate, "lessons/course.yaml")).toBe(
+      config.replace(commented, ""),
+    );
+});
+
+test("only a mapping offers anchors for absent theme fields", async () => {
+  const anchors = async (theme: string) =>
+    (await courseProject(`${rawConfig}theme: ${theme}\n`)).configurations
+      .find((config) => config.path === "lessons/course.yaml")!
+      .fields.filter((field) => !field.value && /^theme\/\w/.test(field.selector))
+      .map((field) => field.selector);
+  expect(await anchors("[a, b]")).toEqual([]);
+  expect(await anchors("{ a: b }")).toEqual(["theme/colors", "theme/appearance"]);
 });

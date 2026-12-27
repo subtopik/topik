@@ -285,14 +285,12 @@ export async function readSourceProject(input: {
       ["theme/colors/", ["primary", "light", "dark"]],
       ["theme/appearance/", ["default"]],
     ] as const) {
-      const map = syntax.maps.get(prefix);
-      if (!map?.range) continue;
-      const offset = encodeSource(
-        decodeSource(file.bytes).slice(0, map.flow ? map.range[1] - 1 : map.range[1]),
-      ).length;
+      // A sequence has the same `+` selector, but no keys.
+      if (!syntax.maps.has(prefix)) continue;
+      const { insertion } = syntax.fields.get(`${prefix}+`)!;
       for (const key of keys)
         if (!syntax.fields.has(`${prefix}${key}`))
-          fields.push({ selector: `${prefix}${key}`, insertion: offset });
+          fields.push({ selector: `${prefix}${key}`, insertion });
     }
     configurations.push({
       path,

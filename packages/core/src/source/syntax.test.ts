@@ -1,9 +1,10 @@
-import { expect, test } from "vite-plus/test";
+import { describe, expect, test } from "vite-plus/test";
 import {
   decodeSource,
   encodeSource,
   inspectSourceSyntax,
   patchSourceFields,
+  patchSourceSequence,
   replaySourceByteEdits,
   utf8Offsets,
 } from "./syntax";
@@ -121,6 +122,14 @@ test("inspecting a large configuration stays linear in its size", () => {
   expect(performance.now() - started).toBeLessThan(5_000);
 });
 
+test("inspecting a large collection on one line stays linear in its size", () => {
+  const raw = `{${Array.from({ length: 100_000 }, (_, index) => `"k${index}":1`).join(",")}}`;
+  const started = performance.now();
+  inspectSourceSyntax(raw, true);
+  // Scanning back to the line start for every entry took over ten seconds at this size.
+  expect(performance.now() - started).toBeLessThan(5_000);
+});
+
 test("nested YAML insertions keep ambiguous strings, shared values and CRLF intact", () => {
   const raw = "persons:\r\n  - id: ada # keep\r\n    spec:\r\n      name: Ada\r\n";
   const labels = { true: "0123", note: "first\n---\nlast", role: "a: b # c", text: "a\u2028b" };
@@ -150,4 +159,39 @@ test("a field and a nested key added at the same offset keep the nested key insi
       );
       expect(replaySourceByteEdits(encodeSource(raw), result.edits)).toEqual(result.bytes);
     }
+});
+
+describe("a nested block that ends in a comment leaves the next line's indentation alone", () => {
+  const patched = (raw: string, updates: Record<string, unknown>) =>
+    decodeSource(patchSourceFields(raw, updates).bytes);
+
+  test.each(["\n", "\r\n"])("map entries, with line break %j", (eol) => {
+    const lines = (...text: string[]) => text.map((line) => line + eol).join("");
+    const raw = lines("a:", "  b:", "    c:", "      - 1", "      # x", "    # y", "", "  d: 2");
+    expect(patched(raw, { "a/b": undefined })).toBe(lines("a:", "  d: 2"));
+    expect(patched(raw, { "a/b": { z: 9 } })).toBe(lines("a:", "  b:", "    z: 9", "  d: 2"));
+    expect(patched(raw, { "a/b/n": 1 })).toBe(
+      lines("a:", "  b:", "    c:", "      - 1", "      # x", "    # y", "", "    n: 1", "  d: 2"),
+    );
+  });
+
+  test("sequence items", () => {
+    const first = "  - id: one\n    pages:\n      - a\n      # - draft\n";
+    const second = "  - id: two\n    pages:\n      - b\n";
+    const raw = `modules:\n${first}${second}`;
+    const edits = patchSourceSequence(raw, "modules", [], ["modules/one"]);
+    expect(decodeSource(replaySourceByteEdits(encodeSource(raw), edits))).toBe(
+      `modules:\n${second}`,
+    );
+    expect(patched(raw, { "modules/one/title": "One" })).toBe(
+      `modules:\n${first}    title: One\n${second}`,
+    );
+  });
+
+  test("spaces that end the text stay in their block scalar", () => {
+    const raw = "title: Page\ncustom: |-\n  abc\n    ";
+    const written = patched(raw, { description: "Added" });
+    expect(written).toBe(`${raw}\ndescription: Added\n`);
+    expect(inspectSourceSyntax(written).value.custom).toBe("abc\n  ");
+  });
 });

@@ -250,6 +250,7 @@ function navigationYaml(
       ...(node.slug ? [`${indent}  slug: ${node.slug}`] : []),
       `${indent}  children:`,
       ...navigationYaml(node.children, model, `${indent}    `),
+      ...(model.comments ? [`${indent}    # end of group`] : []),
     ];
   });
 }
@@ -642,7 +643,11 @@ function courseConfiguration(model: CourseModel): string {
       `    slug: ${module.id}`,
       ...(module.flow
         ? [`    pages: [${module.pages.map((page) => page.file).join(", ")}]`]
-        : ["    pages:", ...module.pages.map((page) => `      - ${page.file}`)]),
+        : [
+            "    pages:",
+            ...module.pages.map((page) => `      - ${page.file}`),
+            ...(model.comments ? ["      # end of module"] : []),
+          ]),
     ]),
   ];
   return `${lines.join(model.eol)}${model.eol}`;

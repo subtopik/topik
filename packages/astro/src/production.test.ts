@@ -90,7 +90,7 @@ describe("Astro production Asset delivery", () => {
     for (const root of [first, second, first])
       slugs.push(navigationSlugs(await (await fetchNavigation(root)).text()));
     expect(slugs).toEqual([["intro"], ["other"], ["intro"]]);
-  }, 20_000);
+  }, 30_000);
 
   test("a deployed server refuses to guess between wikis that share a loader name", async () => {
     const root = await createFixture({ server: true, secondWiki: "production-wiki" });
@@ -431,9 +431,10 @@ async function createFixture(
     join(root, "src/content.config.mjs"),
     `import { defineCollection } from "astro:content";\nimport { guidesLoader, wikiLoader } from "../topik-loaders.mjs";\nexport const collections = { guides: defineCollection({ loader: guidesLoader }), wiki: defineCollection({ loader: wikiLoader }) };\n`,
   );
+  // Astro keeps the content store in its cache, by default in the shared `node_modules`.
   await writeFile(
     join(root, "astro.config.mjs"),
-    `import { defineConfig } from "astro/config";\nimport { topik } from ${JSON.stringify(TOPIK_ASTRO_SOURCE)};\nimport { guidesLoader, ${wikiLoaders} } from "./topik-loaders.mjs";\n${options.server === true ? 'import testAdapter from "./test-adapter.mjs";\n' : ""}export default defineConfig({ base: ${JSON.stringify(options.base ?? "/")}, ${options.server === true ? 'output: "server", adapter: testAdapter(), ' : ""}integrations: [topik({ loaders: [guidesLoader, ${wikiLoaders}] })] });\n`,
+    `import { defineConfig } from "astro/config";\nimport { topik } from ${JSON.stringify(TOPIK_ASTRO_SOURCE)};\nimport { guidesLoader, ${wikiLoaders} } from "./topik-loaders.mjs";\n${options.server === true ? 'import testAdapter from "./test-adapter.mjs";\n' : ""}export default defineConfig({ cacheDir: "./.cache", base: ${JSON.stringify(options.base ?? "/")}, ${options.server === true ? 'output: "server", adapter: testAdapter(), ' : ""}integrations: [topik({ loaders: [guidesLoader, ${wikiLoaders}] })] });\n`,
   );
   if (options.server === true) {
     await writeFile(

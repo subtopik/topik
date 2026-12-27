@@ -2,7 +2,7 @@ import { createProjectAssetNameGenerator } from "@topik/core";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, test } from "vite-plus/test";
+import { describe, expect, test, vi } from "vite-plus/test";
 import type { LoaderContext } from "astro/loaders";
 import { topikWikiLoader } from "./wiki";
 
@@ -304,6 +304,34 @@ describe("topikWikiLoader", () => {
         `No wiki.yaml found in ${dir}`,
       );
     } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a built site reads its own navigation, and callers cannot change it", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "topik-astro-wiki-built-"));
+    try {
+      await writeFile(join(dir, "wiki.yaml"), "id: a\ntitle: A\nnavigation:\n  - changed\n");
+      await writeFile(join(dir, "changed.md"), "# Changed\n");
+      const loader = topikWikiLoader({ dir, name: "built" });
+      await loader.load(createMockContext());
+      const slugs = async () =>
+        (await loader.getNavigation()).map((node) => "slug" in node && node.slug);
+      (await loader.getNavigation()).splice(0);
+      expect(await slugs()).toEqual(["changed"]);
+
+      // The build plugin binds this name in the bundled module.
+      vi.stubGlobal("__TOPIK_ASTRO_NAVIGATION__", [
+        {
+          name: "built",
+          sourceRoot: "/build",
+          navigation: [{ type: "page", page: "a", slug: "built" }],
+        },
+      ]);
+      (await loader.getNavigation()).splice(0);
+      expect(await slugs()).toEqual(["built"]);
+    } finally {
+      vi.unstubAllGlobals();
       await rm(dir, { recursive: true, force: true });
     }
   });

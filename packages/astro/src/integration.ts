@@ -169,6 +169,10 @@ function snapshotPlugin(loaders: readonly TopikAssetLoader[], base: string) {
 function navigationPlugin(loaders: readonly TopikAssetLoader[]) {
   return {
     name: "@topik/astro:navigation",
+    // Only a bundled loader module can carry the navigation, also in Astro's own environments.
+    configEnvironment(name: string) {
+      return name === "client" ? undefined : { resolve: { noExternal: ["@topik/astro"] } };
+    },
     resolveId(id: string) {
       return id === VIRTUAL_NAVIGATION_ID ? RESOLVED_VIRTUAL_NAVIGATION_ID : undefined;
     },

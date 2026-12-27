@@ -88,6 +88,9 @@ A build embeds the navigation of every wiki loader passed to `topik({ loaders })
 so a deployed server needs no source files. The site finds it by loader `name`:
 give each wiki loader its own name.
 
+The navigation is part of the bundled package, so do not list `@topik/astro` in
+Vite's `ssr.external`.
+
 ## Assets
 
 Local images and downloads referenced from Markdown compile to `asset:<name>`

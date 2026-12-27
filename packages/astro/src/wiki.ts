@@ -110,12 +110,15 @@ export function topikWikiLoader(options: TopikWikiOptions): TopikAssetLoader & {
         };
       },
 
-      // The last published navigation, or the one embedded in a built site; compiled on demand
-      // before the first load or after a failed reload clears it.
+      // The navigation embedded in a built site, or the last published one; compiled on demand
+      // before the first load or after a failed reload clears it. Each caller gets a copy: a page
+      // may adapt the tree to one request.
       getNavigation: async () =>
-        publishedNavigation.get(navigationKey) ??
-        builtTopikNavigation(name, resolvedDir) ??
-        (await loadCompiledWiki(resolvedDir, assets)).navigation,
+        structuredClone(
+          builtTopikNavigation(name, resolvedDir) ??
+            publishedNavigation.get(navigationKey) ??
+            (await loadCompiledWiki(resolvedDir, assets)).navigation,
+        ),
     },
     compile,
     { kind: "wiki", name, sourceRoot: resolvedDir },

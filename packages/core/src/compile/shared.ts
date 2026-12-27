@@ -12,7 +12,7 @@ import type { SourceResource } from "../resource";
 import { validateResources } from "../validate";
 import { PublicCompileError } from "./public-errors";
 import { parseSafeConfigurationYaml } from "./config";
-import { markdownFrontmatter } from "./frontmatter";
+import { markdownContent, markdownFrontmatter } from "./frontmatter";
 
 export interface CompileResult {
   /** Present for manifest compilation, in declaration order. */
@@ -100,8 +100,9 @@ export function parseMarkdownFrontmatter(
   bodyLineOffset: number;
 } {
   const match = markdownFrontmatter(raw);
+  const content = markdownContent(raw);
   if (!match) {
-    return { frontmatter: {}, content: raw.replace(/^\uFEFF/u, ""), bodyLineOffset: 0 };
+    return { frontmatter: {}, content, bodyLineOffset: 0 };
   }
   const bodyLineOffset = raw.slice(0, match.bodyStart).match(/\r\n|\r|\n/g)?.length ?? 0;
 
@@ -109,7 +110,7 @@ export function parseMarkdownFrontmatter(
     // The YAML parser does not end lines at a lone CR; the content parser does.
     const frontmatter = parseSafeConfigurationYaml(match.frontmatter.replace(/\r\n?/gu, "\n"));
     if (frontmatter == null) {
-      return { frontmatter: {}, content: match.content, bodyLineOffset };
+      return { frontmatter: {}, content, bodyLineOffset };
     }
     if (typeof frontmatter !== "object" || Array.isArray(frontmatter)) {
       throw new Error("Frontmatter must parse to an object");
@@ -123,7 +124,7 @@ export function parseMarkdownFrontmatter(
     }
     return {
       frontmatter: frontmatter as Record<string, unknown>,
-      content: match.content,
+      content,
       bodyLineOffset,
     };
   } catch (error) {

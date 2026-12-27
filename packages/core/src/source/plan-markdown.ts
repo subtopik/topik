@@ -10,6 +10,7 @@ import { validateTopikPathSet } from "../assets/path";
 import { extractMarkdownTitle } from "../compile/shared";
 import { failSourcePlan as block } from "./diagnostics";
 import { collectMetadataEdits } from "./metadata";
+import { markdownFrontmatter } from "../compile/frontmatter";
 import { sourceMarkdownSections, type SourceProject, type SourceTreeFile } from "./project";
 import { encodeSource, patchFrontmatterFields, sourceHash, yamlBlock } from "./syntax";
 
@@ -185,6 +186,13 @@ export function authoredBody(
     block(
       "content-unrepresentable",
       "Content cannot be written faithfully.",
+      resourceKey(resource),
+    );
+  // After the frontmatter of the file, this block would read as text between two rules.
+  if (markdownFrontmatter(formatted.formatted))
+    block(
+      "content-unrepresentable",
+      "Content that starts with its own YAML block has no source form.",
       resourceKey(resource),
     );
   return formatted.formatted;

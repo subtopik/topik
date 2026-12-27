@@ -15,3 +15,15 @@ export function markdownFrontmatter(raw: string) {
     bodyStart: match[0].length,
   };
 }
+
+/**
+ * The compiled content of a Markdown file: its body, as a document of its own. Readers of a
+ * Resource cannot know that its frontmatter was removed, so a body that opens with `---` and has
+ * another `---` line later would read as frontmatter again. That first rule is spelled `***`; it
+ * is as long, so offsets still match the file.
+ */
+export function markdownContent(raw: string): string {
+  const match = markdownFrontmatter(raw);
+  if (!match) return raw.replace(/^\uFEFF/u, "");
+  return markdownFrontmatter(match.content) ? match.content.replace("---", "***") : match.content;
+}

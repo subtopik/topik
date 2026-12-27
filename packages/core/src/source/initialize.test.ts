@@ -3,6 +3,7 @@ import type { Guide } from "@topik/schema/guide/v1";
 import type { Wiki } from "@topik/schema/wiki/v1";
 import type { WikiPage } from "@topik/schema/wiki-page/v1";
 import { initializeSourceProject, addSourceToProject } from "./initialize";
+import { planSourceUpdates } from "./plan";
 import { digestSourceTree, readSourceProject, type SourceTreeFile } from "./project";
 import { encodeSource, decodeSource } from "./syntax";
 import type { Resource } from "../resource";
@@ -673,3 +674,64 @@ test.each([
     expect(decodeSource(written.candidate!.bytes).includes("inheritTags: false")).toBe(inherit);
   },
 );
+
+test("content that starts with its own YAML block is refused, not written as visible text", async () => {
+  const guide = (name: string, value: string): Guide => ({
+    apiVersion: "v1",
+    type: "Guide",
+    name,
+    spec: { title: name, slug: name, content: { format: "topik", value } },
+  });
+  const source = (id: string) => ({
+    kind: "collection" as const,
+    config: `${id}/c.yaml`,
+    id,
+    title: id,
+  });
+  // Read as Markdown, the summary would fail with an error of its own.
+  const yaml = '---\nsummary: "{% unknown %} [a](./missing.md)"\n---\n\n# Content\n';
+  const refused = { ok: false, diagnostics: [{ code: "content-unrepresentable" }] };
+  const initialize = (value: string) =>
+    initializeSourceProject({
+      tree: [],
+      expectedTreeDigest: digestSourceTree([]),
+      packageCohort: cohort,
+      intent: { namespace: "examples/yaml", source: source("guides") },
+      resources: [guide("first", value)],
+      createPaths: [".topik.yaml", "guides/c.yaml", "guides/first.md"],
+    });
+  expect(await initialize(yaml)).toMatchObject(refused);
+
+  const created = await initialize("# Content\n");
+  expect(created.ok, JSON.stringify(created)).toBe(true);
+  if (!created.ok) return;
+  const project = created.plan.candidate;
+  const desired = structuredClone(project.compilation.resources);
+  (desired.find((resource) => resource.name === "first") as Guide).spec.content.value = yaml;
+  expect(
+    await planSourceUpdates({
+      project,
+      expectedTreeDigest: project.treeDigest,
+      packageCohort: cohort,
+      desiredResources: desired,
+      operations: [{ kind: "update", resource: "Guide/first" }],
+      authority: {
+        resources: ["Guide/first"],
+        exclusive: project.documents.map(({ path, sha256, mode }) => ({ path, sha256, mode })),
+        shared: [],
+        create: [],
+      },
+    }),
+  ).toMatchObject(refused);
+  expect(
+    await addSourceToProject({
+      project,
+      expectedTreeDigest: project.treeDigest,
+      packageCohort: cohort,
+      source: source("more"),
+      resources: [guide("second", yaml)],
+      createPaths: ["more/c.yaml", "more/second.md"],
+      manifestAuthority: project.configurations.find((config) => config.path === ".topik.yaml")!,
+    }),
+  ).toMatchObject(refused);
+});

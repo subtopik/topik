@@ -1,13 +1,15 @@
 import { z } from "zod";
 import { validateProjectNamespace } from "../assets/asset";
 import { validateTopikPath } from "../assets/path";
+import { WIKI_CONFIGURATION_MAX_DEPTH } from "../wiki-navigation-depth";
 import { parseSourcePersons } from "./source-metadata";
 
 export const TOPIK_MANIFEST_FILENAME = ".topik.yaml";
 export const TOPIK_MANIFEST_LIMITS = {
   maxBytes: 1_048_576,
   maxSources: 1_000,
-  maxDepth: 32,
+  /** The same for every configuration; a Wiki's navigation needs the most. */
+  maxDepth: WIKI_CONFIGURATION_MAX_DEPTH,
 } as const;
 
 export const topikManifestSourceSchema = z.strictObject({

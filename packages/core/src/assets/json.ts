@@ -11,6 +11,9 @@ export class TopikJsonSyntaxError extends SyntaxError {
   }
 }
 
+/** @internal The value nests deeper than the caller's limit. */
+export class TopikJsonDepthError extends TopikJsonSyntaxError {}
+
 export function parseStrictTopikJson(source: string, maxDepth = 8): unknown {
   let offset = 0;
 
@@ -19,7 +22,7 @@ export function parseStrictTopikJson(source: string, maxDepth = 8): unknown {
   }
 
   function value(depth: number, pointer: string): unknown {
-    if (depth > maxDepth) throw new TopikJsonSyntaxError("JSON exceeds maximum depth", offset);
+    if (depth > maxDepth) throw new TopikJsonDepthError("JSON exceeds maximum depth", offset);
     whitespace();
     const character = source[offset];
     if (character === "{") return object(depth, pointer);

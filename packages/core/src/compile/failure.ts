@@ -29,7 +29,7 @@ export interface CompileFailureClassification {
   kind: CompileFailureKind;
   /** Stable ID of a `PublicCompileError`. */
   id?: PublicCompileErrorId;
-  /** Known cause of a refused file read, such as `git-lfs-pointer`. */
+  /** Known cause of a failure to read or parse a file, such as `git-lfs-pointer`. */
   reason?: PublicCompileErrorReason;
   /** Safe project-relative location of a `PublicCompileError`, when it has one. */
   location?: string;
@@ -68,13 +68,14 @@ const KIND_BY_ID: Record<PublicCompileErrorId, CompileFailureKind> = {
   "author-not-found": "content",
 };
 
-/** Whether a read-failure reason describes the machine or the moment, not the author's file. */
+/** Whether a reason describes the machine or the moment, not the author's file. */
 const ENVIRONMENT_REASON: Record<PublicCompileErrorReason, boolean> = {
   "symbolic-link": false,
   "hard-linked": false,
   executable: false,
   "special-file": false,
   "too-large": false,
+  "nested-too-deeply": false,
   "git-lfs-pointer": false,
   "git-filtered": false,
   "git-submodule": false,

@@ -1,5 +1,6 @@
 import { isAbsolute, posix, win32 } from "node:path";
 import { isTopikPathCodePointForbiddenV17 } from "../assets/path-unicode-v17";
+import { WIKI_NAVIGATION_DEPTH_MESSAGE, WIKI_NAVIGATION_MAX_DEPTH } from "../wiki-navigation-depth";
 
 const PUBLIC_COMPILE_ERROR_MESSAGES = {
   "manifest-required":
@@ -40,7 +41,7 @@ const PUBLIC_COMPILE_ERROR_MESSAGES = {
 
 export type PublicCompileErrorId = keyof typeof PUBLIC_COMPILE_ERROR_MESSAGES;
 
-/** Fixed explanations appended to a public message when a read failure has a known cause. */
+/** Fixed explanations appended to a public message when a failure has a known cause. */
 const PUBLIC_COMPILE_ERROR_REASONS = {
   "symbolic-link":
     "The file, the selected source directory, or a directory between them is a symbolic link; use the real file or directory instead.",
@@ -48,6 +49,7 @@ const PUBLIC_COMPILE_ERROR_REASONS = {
   executable: "The file has executable permission bits; clear them, for example with chmod a-x.",
   "special-file": "The path is not a regular file.",
   "too-large": "The file exceeds the size limit for this kind of input.",
+  "nested-too-deeply": `The configuration is nested too deeply; Wiki navigation can nest up to ${WIKI_NAVIGATION_MAX_DEPTH} levels.`,
   "git-lfs-pointer": "The file is a Git LFS pointer; run git lfs pull to fetch its content.",
   "git-filtered":
     "Git applies a content filter (such as Git LFS) or working-tree encoding to the file, or a .gitattributes rule that may apply to it cannot be evaluated; remove that attribute for the file.",
@@ -59,7 +61,7 @@ const PUBLIC_COMPILE_ERROR_REASONS = {
     "The file or its surrounding directories changed while it was read; retry once the source tree is stable.",
 } as const;
 
-/** Stable, sanitized cause category of a public read failure. */
+/** Stable, sanitized cause category of a public failure. */
 export type PublicCompileErrorReason = keyof typeof PUBLIC_COMPILE_ERROR_REASONS;
 
 export function publicCompileErrorMessage(id: unknown, reason?: unknown): string | undefined {
@@ -71,7 +73,7 @@ export function publicCompileErrorMessage(id: unknown, reason?: unknown): string
     : `${message} ${PUBLIC_COMPILE_ERROR_REASONS[explanation]}`;
 }
 
-/** The fixed explanation of a read-failure reason, or `undefined` for an unknown value. */
+/** The fixed explanation of a reason, or `undefined` for an unknown value. */
 export function publicCompileReasonMessage(reason: unknown): string | undefined {
   const known = sanitizeCompileReason(reason);
   return known === undefined ? undefined : PUBLIC_COMPILE_ERROR_REASONS[known];
@@ -88,7 +90,7 @@ export interface PublicCompileErrorOptions extends ErrorOptions {
   field?: string;
   /** Another safe relative location involved in the failure, such as a conflicting file. */
   relatedLocation?: string;
-  /** Known cause of a read failure; adds a fixed explanation to the message. */
+  /** Known cause of the failure; adds a fixed explanation to the message. */
   reason?: PublicCompileErrorReason;
 }
 
@@ -144,12 +146,16 @@ export function publicSchemaError(
   return new PublicCompileError(
     unknown !== undefined && id === "config-invalid" ? "config-field-unknown" : id,
     location,
-    { field: path === undefined ? undefined : formatFieldPath(path) },
+    {
+      field: path === undefined ? undefined : formatFieldPath(path),
+      reason: issue?.message === WIKI_NAVIGATION_DEPTH_MESSAGE ? "nested-too-deeply" : undefined,
+    },
   );
 }
 
 interface SchemaIssue {
   code?: unknown;
+  message?: unknown;
   path: readonly unknown[];
   keys?: readonly unknown[];
 }

@@ -9,8 +9,7 @@ import {
   type YAMLMap,
   type YAMLSeq,
 } from "yaml";
-import { parseSafeConfigurationYaml } from "../compile/config";
-import { parseStrictTopikJson } from "../assets/json";
+import { parseConfigurationText, parseSafeConfigurationYaml } from "../compile/config";
 import { createHash } from "node:crypto";
 
 export interface SourceByteRange {
@@ -190,8 +189,7 @@ export function sourceSequenceItemIdentity(
 export function inspectSourceSyntax(raw: string, json = false) {
   // Configuration loading accepts a leading BOM; JSON validation excludes only
   // that marker while the YAML syntax parser retains original source positions.
-  if (json) parseStrictTopikJson(raw.replace(/^\uFEFF/u, ""), 32);
-  else parseSafeConfigurationYaml(raw);
+  parseConfigurationText(raw, json);
   const document = parseDocument(raw, {
     schema: "core",
     strict: true,

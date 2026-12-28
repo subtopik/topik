@@ -169,3 +169,39 @@ test("manifest diagnostics show the safe offending field and conflicting file", 
     ".topik.yaml sources[0] (wiki) wiki.yaml: Configuration is invalid.",
   );
 });
+
+test("output of a wiki at the navigation limit is replaced, and one level more is explained", async () => {
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  const dir = await mkdtemp(join(tmpdir(), "topik-manifest-cli-"));
+  roots.push(dir);
+  await writeFile(join(dir, "index.md"), "# Docs");
+  await writeFile(
+    join(dir, ".topik.yaml"),
+    "version: 1\nnamespace: example/project\nsources: [{kind: wiki, config: wiki.json}]",
+  );
+  const write = async (levels: number, title: string) => {
+    let node: unknown = "index";
+    for (let level = 0; level < levels; level++) node = { type: "group", title, children: [node] };
+    const config = { id: "docs", title: "Docs", navigation: [node] };
+    await writeFile(join(dir, "wiki.json"), JSON.stringify(config));
+  };
+  const options = {
+    dir,
+    format: "json" as const,
+    dryRun: false,
+    validate: true,
+    links: "error" as const,
+  };
+  const output = join(dir, ".topik", "resources", "Wiki", "docs.json");
+  for (const title of ["First", "Second"]) {
+    await write(32, title);
+    // The second run replaces the output of the first only if it recognizes it as its own.
+    await handler(options);
+    expect((await readFile(output, "utf8")).split(title)).toHaveLength(33);
+  }
+  await write(33, "Third");
+  const error = await handler(options).catch((thrown: unknown) => thrown);
+  expect(formatPublicCliError(error)).toBe(
+    ".topik.yaml sources[0] (wiki) wiki.json: Configuration file could not be parsed. The configuration is nested too deeply; Wiki navigation can nest up to 32 levels.",
+  );
+});

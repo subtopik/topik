@@ -56,10 +56,26 @@ function handleEvents(watcher: Watcher, res: ServerResponse, corsHeaders: Record
     ...corsHeaders,
   });
 
-  sendSSE(res, "preview-state", watcher.state);
-  const onState = (state: PreviewState) => sendSSE(res, "preview-state", state);
+  // Each state is complete, so a client that reads slowly needs only the newest one. Queueing
+  // every state would hold a copy of the whole project for each edit.
+  let waiting: PreviewState | undefined;
+  const onState = (state: PreviewState) => {
+    if (res.writableNeedDrain) waiting = state;
+    else sendSSE(res, "preview-state", state);
+  };
+  const onDrain = () => {
+    if (waiting === undefined) return;
+    const state = waiting;
+    waiting = undefined;
+    sendSSE(res, "preview-state", state);
+  };
+  onState(watcher.state);
   watcher.on("preview-state", onState);
-  res.on("close", () => watcher.off("preview-state", onState));
+  res.on("drain", onDrain);
+  res.on("close", () => {
+    watcher.off("preview-state", onState);
+    res.off("drain", onDrain);
+  });
 }
 
 function handleAssetPayload(
@@ -131,6 +147,8 @@ function normalizeAllowedOrigin(value: string): string {
     url.origin === "null" ||
     // Origins match exactly, so a wildcard host would never match a request.
     url.hostname.includes("*") ||
+    // Nor would a host with an empty label, such as `.example.com`; one final dot is valid.
+    /^\.|\.\./u.test(url.hostname) ||
     url.username !== "" ||
     url.password !== "" ||
     url.pathname !== "/" ||
@@ -489,26 +507,25 @@ export async function startDevServer(options: {
   // Once per run: every recompilation uses the same mode.
   notePortableReads(fileSafety);
   console.log("Watching content for changes...");
-  let initialCompile = true;
-  let platformFailure: PublicCliError | undefined;
+  let started = false;
+  const initialErrors: Error[] = [];
   const watcher: Watcher = await watch({
     dir,
     validation: { links: options.links ?? "error" },
     fileSafety,
     // Registered before the initial compile so its failure is reported too.
     onError: (error) => {
-      const platformError = withProjectPlatformRequirement(error);
-      if (initialCompile && platformError instanceof PublicCliError) {
-        platformFailure = platformError;
-        return;
-      }
-      // Reported from the state, which tells the user to restart.
-      if (!initialCompile && watchFailureMessage(watcher.state) !== undefined) return;
-      reportWatchError(error);
+      // Held until the state, which tells a watch failure from a compile error, is available.
+      if (!started) initialErrors.push(error);
+      // A watch failure is reported from the state, which tells the user to restart.
+      else if (watchFailureMessage(watcher.state) === undefined) reportWatchError(error);
     },
   });
-  initialCompile = false;
+  started = true;
   // No later edit can make this platform readable: stop instead of serving an error state.
+  const platformFailure = initialErrors
+    .map(withProjectPlatformRequirement)
+    .find((error) => error instanceof PublicCliError);
   if (platformFailure !== undefined) {
     await watcher.close();
     throw platformFailure;
@@ -532,9 +549,10 @@ export async function startDevServer(options: {
     reportGeneration(state);
     reportWatchFailure(state);
   };
-  // A failure during the initial compile was already reported through onError.
-  watchFailureReported = watchFailureMessage(watcher.state) !== undefined;
-  reportGeneration(watcher.state);
+  // Emptied, because `onError` keeps the array for as long as the server runs.
+  const reportable = initialErrors.splice(0);
+  if (watchFailureMessage(watcher.state) === undefined) reportable.forEach(reportWatchError);
+  reportState(watcher.state);
   watcher.on("preview-state", reportState);
 
   let activePort = options.port;

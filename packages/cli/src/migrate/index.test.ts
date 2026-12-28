@@ -1,4 +1,15 @@
-import { chmod, link, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  link,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
@@ -86,6 +97,56 @@ describe("migrate command", () => {
 
     expect(await migrateProject(dir)).toBe("updated");
     expect((await stat(agents)).mode & 0o777).toBe(0o755);
+  });
+
+  test.skipIf(process.platform === "win32")("drops setuid and setgid bits", async () => {
+    await writeFile(agents, `${OLD_SECTION}\n`);
+    await chmod(agents, 0o6755);
+
+    expect(await migrateProject(dir)).toBe("updated");
+    expect((await stat(agents)).mode & 0o7777).toBe(0o755);
+  });
+
+  test("updates AGENTS.md through a symbolic link to the project directory", async () => {
+    const linked = join(dir, "linked");
+    await symlink(dir, linked, process.platform === "win32" ? "junction" : "dir");
+    await writeFile(agents, `${OLD_SECTION}\n`);
+
+    expect(await migrateProject(linked)).toBe("updated");
+    expect(await migrateProject(linked)).toBe("unchanged");
+    expect(await readFile(agents, "utf8")).toBe(AGENT_INSTRUCTIONS);
+    expect((await lstat(linked)).isSymbolicLink()).toBe(true);
+  });
+
+  // Other systems refuse such a name.
+  test.runIf(process.platform === "linux")(
+    "never writes to a directory whose name only looks like the linked one",
+    async () => {
+      const target = Buffer.concat([Buffer.from(`${dir}/`), Buffer.from([0xff])]);
+      const lookalike = join(dir, "\ufffd");
+      await mkdir(target);
+      await mkdir(lookalike);
+      const linked = join(dir, "linked");
+      await symlink(target, linked);
+      await writeFile(join(linked, ".topik.yaml"), await readFile(join(dir, ".topik.yaml")));
+
+      for (const path of [linked, lookalike])
+        await writeFile(join(path, "AGENTS.md"), `${OLD_SECTION}\n`);
+
+      await expect(migrateProject(linked)).rejects.toThrow("AGENTS.md could not be written.");
+      for (const path of [linked, lookalike])
+        expect(await readFile(join(path, "AGENTS.md"), "utf8")).toBe(`${OLD_SECTION}\n`);
+    },
+  );
+
+  test("does not follow an AGENTS.md link below a linked project directory", async () => {
+    const linked = join(dir, "linked");
+    await symlink(dir, linked, process.platform === "win32" ? "junction" : "dir");
+    await writeFile(join(dir, "elsewhere.md"), `${OLD_SECTION}\n`);
+    await symlink(join(dir, "elsewhere.md"), agents);
+
+    expect(await migrateProject(linked)).toBe("kept");
+    expect(await readFile(join(dir, "elsewhere.md"), "utf8")).toBe(`${OLD_SECTION}\n`);
   });
 
   test.each([

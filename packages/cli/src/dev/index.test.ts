@@ -303,6 +303,10 @@ describe("dev command", () => {
       "https://*.corp.example",
       `${WRITE_ORIGIN},http://*:5173`,
       "https://%2A.corp.example",
+      "https://.corp.example",
+      "https://write..corp.example",
+      "https://write.corp.example..",
+      "https://.",
       "",
       `${WRITE_ORIGIN},`,
       `${WRITE_ORIGIN},,http://localhost:5173`,
@@ -311,6 +315,11 @@ describe("dev command", () => {
         "Browser origin configuration is invalid",
       );
     }
+  });
+
+  test("accepts a fully qualified host with a trailing dot", async () => {
+    await start({ allowOrigin: "https://write.corp.example." });
+    expect(runningServer!.allowedOrigins).toEqual(["https://write.corp.example."]);
   });
 
   test("keeps config bytes and machine paths out of CLI dev output", async () => {

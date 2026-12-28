@@ -49,7 +49,9 @@ this server issued.
 `GET /resources` and each `preview-state` event carry the same complete envelope.
 The event stream sends the current state immediately on connection, including a
 current error. There is no event replay and no Last-Event-ID history: the current
-complete state supersedes older ones.
+complete state supersedes older ones. While a client reads more slowly than states
+are published, the server keeps only the newest unsent state for it, so `sequence`
+can skip numbers.
 
 On macOS and Windows the dev server reads sources with the weaker portable file
 safety and prints one notice; `--file-safety anchored` requires Linux.

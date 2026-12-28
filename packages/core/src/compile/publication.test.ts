@@ -1,4 +1,4 @@
-import { lstatSync, renameSync } from "node:fs";
+import { lstatSync, mkdtempSync, renameSync } from "node:fs";
 import {
   chmod,
   mkdir,
@@ -10,7 +10,7 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { constants, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import {
@@ -20,13 +20,23 @@ import {
   type OutputPublicationOptions,
 } from "./publication";
 
+const quotaErrno: number | undefined = constants.errno.EDQUOT;
+const quotaErrors: [string, string][] =
+  quotaErrno === undefined ? [] : [[`Unknown system error -${quotaErrno}`, "parent-not-writable"]];
+
 vi.mock("node:fs", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs")>();
   return {
     ...actual,
     lstatSync: vi.fn(actual.lstatSync),
+    mkdtempSync: vi.fn(actual.mkdtempSync),
     renameSync: vi.fn(actual.renameSync),
   };
+});
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return { ...actual, mkdtemp: vi.fn(actual.mkdtemp) };
 });
 
 /** Owned when every file is named `owned-*`. */
@@ -59,6 +69,9 @@ describe.each(["linux", "darwin"] as const)("output publication (%s)", (platform
     const actual = await vi.importActual<typeof import("node:fs")>("node:fs");
     vi.mocked(renameSync).mockReset().mockImplementation(actual.renameSync);
     vi.mocked(lstatSync).mockReset().mockImplementation(actual.lstatSync);
+    vi.mocked(mkdtempSync).mockReset().mockImplementation(actual.mkdtempSync);
+    const promises = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+    vi.mocked(mkdtemp).mockReset().mockImplementation(promises.mkdtemp);
     await rm(root, { recursive: true, force: true });
   });
 
@@ -95,6 +108,31 @@ describe.each(["linux", "darwin"] as const)("output publication (%s)", (platform
       publishOutputDirectory(target, [], { ...options, removePriorOnFailure: true }),
     ).rejects.toBe(failure);
     expect(await readdir(root)).toEqual([]);
+  });
+
+  it.each<[string, string | undefined]>([
+    // Node.js has no name for EDQUOT, and Windows has no such error.
+    ...quotaErrors,
+    ["EACCES", "parent-not-writable"],
+    ["EPERM", "parent-not-writable"],
+    ["EROFS", "parent-not-writable"],
+    ["ENOSPC", "parent-not-writable"],
+    ["ENOENT", undefined],
+    ["ENOTDIR", undefined],
+  ])("keeps the output when staging beside it fails with %s", async (code, reason) => {
+    const errno = Number(/-\d+$/u.exec(code)?.[0] ?? -1000);
+    const failure = Object.assign(new Error(`${code}: ${root}`), { code, errno });
+    vi.mocked(mkdtemp).mockRejectedValue(failure);
+    vi.mocked(mkdtempSync).mockImplementation(() => {
+      throw failure;
+    });
+
+    const error = await publishOutputDirectory(target, [], options).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(OutputPublicationError);
+    expect(error).toMatchObject({ reason, cause: failure });
+    expect((error as Error).message).not.toContain(root);
+    expect(await readdir(root)).toEqual(["out"]);
+    expect(await readdir(join(target, "data"))).toEqual(["owned-1"]);
   });
 
   it("refuses to move aside a directory swapped in after ownership was proven", async () => {
@@ -252,6 +290,23 @@ describe.runIf(process.platform === "linux" && process.getuid?.() !== 0)(
       ).rejects.toMatchObject({ reason: "target-collision" });
       expect(await readdir(outside)).toEqual([]);
     });
+
+    test.each(["linux", "darwin"] as const)(
+      "names a parent directory it cannot write to (%s)",
+      async (platform) => {
+        vi.spyOn(process, "platform", "get").mockReturnValue(platform);
+        await chmod(parent, 0o555);
+        try {
+          await expect(publishOutputDirectory(target, files, options)).rejects.toMatchObject({
+            name: "OutputPublicationError",
+            reason: "parent-not-writable",
+          });
+        } finally {
+          vi.restoreAllMocks();
+        }
+        expect(await readdir(parent)).toEqual([]);
+      },
+    );
 
     test("does not report a permission failure as a link collision", async () => {
       await mkdir(target);

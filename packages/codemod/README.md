@@ -125,6 +125,7 @@ leaves it out of `wiki.yaml`:
 - tab and dropdown links that are not valid external `http(s)` URLs, such as ones
   with a raw `|` or `[`; raw non-ASCII characters are percent-encoded instead
 - repeated routes
+- groups nested more than 32 levels deep, where a tab or dropdown counts as a level
 
 Topik allows one navigation surface per level. Where a Mintlify level mixes tabs
 or dropdowns with groups, the codemod keeps the first kind and reports the rest.

@@ -520,6 +520,9 @@ export async function startDevServer(options: {
       // A watch failure is reported from the state, which tells the user to restart.
       else if (watchFailureMessage(watcher.state) === undefined) reportWatchError(error);
     },
+  }).catch((error: unknown) => {
+    // Compile errors go to `onError`; `watch()` rejects only when watching cannot start.
+    throw new PublicCliError("dev-watch-failed", { cause: error });
   });
   started = true;
   // No later edit can make this platform readable: stop instead of serving an error state.

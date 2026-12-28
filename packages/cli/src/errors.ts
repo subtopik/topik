@@ -28,6 +28,8 @@ const PUBLIC_CLI_ERROR_MESSAGES = Object.freeze({
   "compilation-output-empty": "--out-dir must not be an empty string.",
   "compilation-output-scope-unproven":
     "Compilation output path could not be resolved to prove it is outside the source directory.",
+  "compilation-output-parent-not-writable":
+    "Compilation output could not be created. Check that the directory that contains the output directory is writable and that its disk is not full, or choose another output directory.",
   "compilation-output-unsafe":
     "Compilation output could not be written safely. Choose a new or empty output directory.",
   "compilation-output-platform-unsupported":
@@ -41,6 +43,8 @@ const PUBLIC_CLI_ERROR_MESSAGES = Object.freeze({
   "dev-server-listen-failed": "Dev server could not listen on the requested port.",
   "dev-source-access-failed":
     "Dev server source directory does not exist or could not be accessed.",
+  "dev-watch-failed":
+    "Dev server could not watch the source files. Check that every source directory is readable and that the system limit on file watches is not reached, then run topik dev again.",
   "format-check-failed": "Some files are not formatted. Run topik format to rewrite them.",
   "format-failed": "Some files could not be formatted.",
   "format-target-access-failed": "Format target does not exist or could not be accessed.",

@@ -266,6 +266,52 @@ describe("convertMintlifyNavigation", () => {
       ]);
     });
 
+    /** `levels` nested groups with `pages` in the innermost one, as core counts levels. */
+    const nested = (levels: number, pages: unknown[]) => {
+      let group: Record<string, unknown> = { group: `Level ${levels}`, pages };
+      for (let level = levels - 1; level > 0; level--)
+        group = { group: `Level ${level}`, pages: [`page-${level}`, group] };
+      return group;
+    };
+    const levelPages = new Set(Array.from({ length: 40 }, (_, index) => `page-${index + 1}`));
+    const convert = (navigation: unknown) =>
+      convertMintlifyNavigation("docs.json", { name: "Acme", navigation }, levelPages);
+
+    test("groups nested 32 levels keep their pages", () => {
+      const { yaml, warnings } = convert({ groups: [nested(32, ["page-32"])] });
+      expect(warnings).toEqual([]);
+      expect(yaml).toContain("- page-32\n");
+      expect(() => parseWikiConfig(parse(yaml ?? ""))).not.toThrow();
+    });
+
+    test.each([
+      ["with pages", ["page-33"]],
+      ["without pages", []],
+    ])("a 33rd nested group %s is left out with a warning", (_case, deepest) => {
+      const { yaml, warnings } = convert({
+        groups: [nested(32, ["page-32", { group: "Level 33", pages: deepest }])],
+      });
+      expect(warnings).toEqual([
+        `navigation.groups[0]${".pages[1]".repeat(32)}: nesting deeper than 32 levels is not converted`,
+      ]);
+      expect(yaml).toContain("- page-32\n");
+      expect(yaml).not.toContain("Level 33");
+      expect(() => parseWikiConfig(parse(yaml ?? ""))).not.toThrow();
+    });
+
+    test("a tab counts as one level", () => {
+      const tabs = (levels: number) => ({
+        tabs: [{ tab: "Docs", groups: [nested(levels, [`page-${levels}`])] }],
+      });
+      const { yaml, warnings } = convert(tabs(31));
+      expect(warnings).toEqual([]);
+      expect(yaml).toContain("- page-31\n");
+      expect(() => parseWikiConfig(parse(yaml ?? ""))).not.toThrow();
+      expect(convert(tabs(32)).warnings).toEqual([
+        expect.stringMatching(/: nesting deeper than 32 levels is not converted$/),
+      ]);
+    });
+
     test("titles, descriptions and nesting at their limits", () => {
       let group: Record<string, unknown> = { group: "Deepest", pages: ["index"] };
       for (let level = 0; level < 40; level++) group = { group: "\u0085\u2028: #", pages: [group] };

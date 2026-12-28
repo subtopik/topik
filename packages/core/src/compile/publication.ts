@@ -20,6 +20,7 @@ import {
 import type { BigIntStats } from "node:fs";
 import { lstat, mkdir, mkdtemp, open } from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
+import { constants as osConstants } from "node:os";
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import { DEFAULT_FILE_SAFETY, type FileSafety } from "../assets/files";
 import { LINUX_O_PATH } from "./files";
@@ -50,6 +51,8 @@ export type OutputPublicationErrorReason =
   | "not-owned"
   /** An output ancestor could not be opened safely. */
   | "ancestor-unsafe"
+  /** Nothing can be created beside the output: no permission, a read-only or a full disk. */
+  | "parent-not-writable"
   /** Anchored publication was required on a platform that cannot anchor directories. */
   | "platform-unsupported"
   /** Publication failed after the previous output was moved aside and retained. */
@@ -60,6 +63,7 @@ const OUTPUT_PUBLICATION_REASON_MESSAGES: Readonly<Record<OutputPublicationError
   "ancestor-collision": "output path contains a link or non-directory component",
   "not-owned": "existing output is populated but is not recognized as owned",
   "ancestor-unsafe": "output path has an unsafe or unresolvable ancestor directory",
+  "parent-not-writable": "output parent directory is not writable or its disk is full",
   "platform-unsupported": "anchored output publication requires Linux",
   "publication-failed": "output publication failed after moving the existing output aside",
 };
@@ -303,6 +307,18 @@ export async function removeOutputDirectory(
   if (operationError !== undefined) throw operationError;
 }
 
+const NOT_WRITABLE_CODES: ReadonlySet<unknown> = new Set(["EACCES", "EPERM", "EROFS", "ENOSPC"]);
+
+function stagingCreationError(error: unknown): OutputPublicationError {
+  const { code, errno } = error as NodeJS.ErrnoException;
+  // Node.js has no name for a reached disk quota.
+  return NOT_WRITABLE_CODES.has(code) || errno === -osConstants.errno.EDQUOT
+    ? refused("parent-not-writable", { cause: error })
+    : new OutputPublicationError("staging directory could not be created", undefined, {
+        cause: error,
+      });
+}
+
 interface OwnedTemporaryDirectory {
   name: string;
   path: string;
@@ -314,7 +330,9 @@ async function createOwnedTemporaryDirectory(
   parent: FileHandle,
   prefix: string,
 ): Promise<OwnedTemporaryDirectory> {
-  const path = await mkdtemp(procFdChild(parent.fd, prefix));
+  const path = await mkdtemp(procFdChild(parent.fd, prefix)).catch((error: unknown) => {
+    throw stagingCreationError(error);
+  });
   let handle: FileHandle | undefined;
   try {
     handle = await open(path, DIRECTORY_READ_FLAGS);
@@ -1216,7 +1234,12 @@ function movePortableTreeAside(
 
 function createPortableGeneration(parent: string, prefix: string): string {
   // mkdtemp creates the staging root as 0700; it is widened only once fully staged.
-  const path = mkdtempSync(join(parent, prefix));
+  let path: string;
+  try {
+    path = mkdtempSync(join(parent, prefix));
+  } catch (error) {
+    throw stagingCreationError(error);
+  }
   const stat = lstatSync(path);
   if (!stat.isDirectory() || stat.isSymbolicLink()) {
     throw new OutputPublicationError("staging identity is invalid");

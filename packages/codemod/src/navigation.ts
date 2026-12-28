@@ -34,6 +34,7 @@ const TITLE_MAX_LENGTH = 256;
 const DESCRIPTION_MAX_LENGTH = 1024;
 const HREF_MAX_LENGTH = 2048;
 const PAGE_PATH_MAX_LENGTH = 512;
+/** Most `children` lists that `@topik/core` lets a Wiki navigation nest. */
 const MAX_DEPTH = 32;
 const PAGE_PATH = /^[a-z0-9]+(?:-[a-z0-9]+)*(?:\/[a-z0-9]+(?:-[a-z0-9]+)*)*$/;
 // `@topik/core` checks hrefs with this same format.
@@ -145,15 +146,15 @@ class Converter {
       };
       if (key === "tabs")
         add("tab", (items) =>
-          this.each(items, at, depth, (item, itemPath) => this.tab(item, itemPath, depth)),
+          this.each(items, at, (item, itemPath) => this.tab(item, itemPath, depth)),
         );
       else if (key === "dropdowns")
         add("dropdown", (items) =>
-          this.each(items, at, depth, (item, itemPath) => this.dropdown(item, itemPath, depth)),
+          this.each(items, at, (item, itemPath) => this.dropdown(item, itemPath, depth)),
         );
       else if (key === "groups")
         add("sidebar", (items) =>
-          this.each(items, at, depth, (item, itemPath) => this.group(item, itemPath, depth)),
+          this.each(items, at, (item, itemPath) => this.group(item, itemPath, depth)),
         );
       else if (key === "pages") add("sidebar", (items) => this.pageList(items, at, depth));
       else if (key === "icon") this.warn(at, "icons are dropped");
@@ -164,7 +165,7 @@ class Converter {
 
   /** A list of page references and nested groups. */
   pageList(items: readonly unknown[], path: string, depth: number): NavNode[] {
-    return this.each(items, path, depth, (item, itemPath) => {
+    return this.each(items, path, (item, itemPath) => {
       if (typeof item === "string") return this.page(item, itemPath);
       if (isObject(item) && "group" in item) return this.group(item, itemPath, depth);
       this.warn(itemPath, "is not a page reference or a group; not converted");
@@ -174,13 +175,8 @@ class Converter {
   private each(
     items: readonly unknown[],
     path: string,
-    depth: number,
     convert: (item: unknown, path: string) => NavNode | undefined,
   ): NavNode[] {
-    if (depth >= MAX_DEPTH) {
-      this.warn(path, `nesting deeper than ${MAX_DEPTH} levels is not converted`);
-      return [];
-    }
     const nodes: NavNode[] = [];
     items.forEach((item, index) => {
       const node = convert(item, `${path}[${index}]`);
@@ -222,6 +218,9 @@ class Converter {
 
   private group(item: unknown, path: string, depth: number): NavNode | undefined {
     if (!isObject(item)) return this.warn(path, "is not an object; not converted");
+    // Even an empty group has a `children` list. Tabs and dropdowns never get this deep.
+    if (depth >= MAX_DEPTH)
+      return this.warn(path, `nesting deeper than ${MAX_DEPTH} levels is not converted`);
     const title = this.title(item.group, `${path}.group`);
     if (title === undefined) return;
     const node: NavObject = { type: "group", title, children: [] };

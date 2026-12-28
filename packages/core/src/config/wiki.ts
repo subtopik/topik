@@ -124,27 +124,31 @@ const navNodeSchema: z.ZodType<WikiNavNode> = z.lazy(() =>
         hidden: z.boolean().optional(),
       })
       .strict(),
-    z
-      .object({
-        type: z.literal("group"),
-        title,
-        slug: pathSegment.optional(),
-        icon,
-        expanded: z.boolean().optional(),
-        hidden: z.boolean().optional(),
-        children: z.array(navNodeSchema).default([]),
-      })
-      .strict(),
-    z
-      .object({
-        type: z.union([z.literal("tab"), z.literal("dropdown")]),
-        title,
-        slug: pathSegment.optional(),
-        icon,
-        hidden: z.boolean().optional(),
-        children: z.array(navNodeSchema).default([]),
-      })
-      .strict(),
+    // Selected by `type`, so that only one option reads `children`. Otherwise the error for a
+    // mistake in them would double with each level.
+    z.discriminatedUnion("type", [
+      z
+        .object({
+          type: z.literal("group"),
+          title,
+          slug: pathSegment.optional(),
+          icon,
+          expanded: z.boolean().optional(),
+          hidden: z.boolean().optional(),
+          children: z.array(navNodeSchema).default([]),
+        })
+        .strict(),
+      z
+        .object({
+          type: z.union([z.literal("tab"), z.literal("dropdown")]),
+          title,
+          slug: pathSegment.optional(),
+          icon,
+          hidden: z.boolean().optional(),
+          children: z.array(navNodeSchema).default([]),
+        })
+        .strict(),
+    ]),
     z
       .object({
         type: z.union([z.literal("tab"), z.literal("dropdown")]),

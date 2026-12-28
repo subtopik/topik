@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { constants } from "node:fs";
 import {
+  chmod,
   link,
   lstat,
   mkdir,
@@ -511,6 +512,30 @@ describe("compile command", () => {
     expect(failure).toMatchObject({ id: "compilation-output-collision" });
     expect(formatPublicCliError(failure)).toMatch(/non-directory collision/u);
   });
+
+  // Modes do not restrict root, and Windows does not apply them to directories.
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "explains that the parent of the output directory is not writable",
+    async () => {
+      const parent = join(dir, "read-only");
+      await mkdir(parent);
+      await chmod(parent, 0o555);
+      const failure = await (compile as CompileCommand)
+        .handler?.({
+          dir,
+          outDir: join(parent, "compiled"),
+          format: "json",
+          dryRun: false,
+          validate: true,
+          links: "error",
+        })
+        .catch((error: unknown) => error);
+      expect(failure).toMatchObject({ id: "compilation-output-parent-not-writable" });
+      expect(formatPublicCliError(failure)).toBe(
+        "Compilation output could not be created. Check that the directory that contains the output directory is writable and that its disk is not full, or choose another output directory.",
+      );
+    },
+  );
 
   test("notes staging directories an interrupted compile left beside the output", async () => {
     const parent = await mkdtemp(join(tmpdir(), "topik-cli-leftover-"));

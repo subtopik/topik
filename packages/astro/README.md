@@ -86,7 +86,7 @@ const navigation = await wikiLoader.getNavigation();
 
 A build embeds the navigation of every wiki loader passed to `topik({ loaders })`,
 so a deployed server needs no source files. The site finds it by loader `name`:
-give each wiki loader its own name.
+give each wiki loader its own name. The build warns about a shared one.
 
 The navigation is written into the bundled loader code, so Vite must bundle
 `@topik/astro`. Do not list it in `ssr.external`. If an installed package exports

@@ -240,6 +240,12 @@ export function collectTopikAssetUrls(
   return urls;
 }
 
+export function hasTopikWikiLoader(loaders: readonly TopikAssetLoader[]): boolean {
+  return loaders.some(
+    (loader) => registeredLoaders.get(loader)?.logicalSnapshot.identity.kind === "wiki",
+  );
+}
+
 /** The navigation of every Wiki loader, for the built site to read without the source. */
 export function collectTopikNavigation(
   loaders: readonly TopikAssetLoader[],

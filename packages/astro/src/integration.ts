@@ -11,6 +11,7 @@ import {
   collectTopikAssetUrls,
   collectTopikNavigation,
   findTopikAssetPayload,
+  hasTopikWikiLoader,
   refreshTopikAssetSnapshots,
   setTopikAssetBase,
   type TopikAssetLoader,
@@ -40,6 +41,8 @@ const RESOLVED_VIRTUAL_NAVIGATION_ID = `\0${VIRTUAL_NAVIGATION_ID}`;
 const NAVIGATION_PLUGIN = "@topik/astro:navigation";
 /** The free name that `builtTopikNavigation` reads. */
 const NAVIGATION_BINDING = "__TOPIK_ASTRO_NAVIGATION__";
+const EXTERNAL_PACKAGE_WARNING =
+  "@topik/astro is listed as external, so the build cannot embed the wiki navigation and getNavigation() needs the source files at runtime. Remove it from `ssr.external`.";
 
 export function topik(options: TopikOptions): AstroIntegration {
   assertTopikAssetLoaders(options.loaders);
@@ -170,15 +173,27 @@ function snapshotPlugin(loaders: readonly TopikAssetLoader[], base: string) {
 function navigationPlugin(loaders: readonly TopikAssetLoader[]) {
   const collect = () => collectTopikNavigation(loaders);
   let collectors = [collect];
+  let warnOnce: (message: string) => void = () => {};
   return {
     name: NAVIGATION_PLUGIN,
     api: { collect },
     // A site can register several integrations, but the loader module takes one binding. Each one
     // collects for itself: it may come from another copy of this package.
-    configResolved(config: { plugins: readonly { name: string; api?: unknown }[] }) {
+    configResolved(config: {
+      plugins: readonly { name: string; api?: unknown }[];
+      logger: { warnOnce(message: string): void };
+      environments: Record<string, { resolve: { external?: true | string[] } }>;
+    }) {
+      warnOnce = (message) => config.logger.warnOnce(message);
       collectors = config.plugins
         .filter((plugin) => plugin.name === NAVIGATION_PLUGIN)
         .map((plugin) => (plugin.api as { collect: typeof collect }).collect);
+      if (!hasTopikWikiLoader(loaders)) return;
+      for (const { resolve } of Object.values(config.environments)) {
+        // An explicit entry wins over `noExternal`.
+        if (Array.isArray(resolve.external) && resolve.external.includes("@topik/astro"))
+          warnOnce(EXTERNAL_PACKAGE_WARNING);
+      }
     },
     // Only a bundled loader module can carry the navigation, also in Astro's own environments.
     configEnvironment(name: string) {
@@ -194,6 +209,12 @@ function navigationPlugin(loaders: readonly TopikAssetLoader[]) {
           .flatMap((collector) => collector())
           .map((record) => [JSON.stringify([record.name, record.sourceRoot]), record]),
       );
+      const names = [...records.values()].map((record) => record.name);
+      // Not an error: directories that stay the same in the built site still tell the wikis apart.
+      for (const name of new Set(names.filter((name, index) => names.indexOf(name) !== index)))
+        warnOnce(
+          `Several wikis use the loader name ${JSON.stringify(name)}. If bundling changes their directories, as with \`import.meta.url\`, getNavigation() fails in the built site. Give each topikWikiLoader its own name.`,
+        );
       return `export default ${JSON.stringify([...records.values()])};\n`;
     },
     transform(code: string) {

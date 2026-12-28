@@ -73,17 +73,22 @@ function matchesSegment(pattern: readonly string[], name: readonly string[]): bo
   return p === pattern.length;
 }
 
+/** The segments of a pattern. Adjacent `**` segments mean the same as one. */
+function patternSegments(pattern: string): string[] {
+  return pattern
+    .split("/")
+    .filter((segment, index, all) => !(segment === "**" && all[index - 1] === "**"));
+}
+
 /**
  * A matcher for one pattern. It compares segment by segment and never builds a regular
  * expression, so no pattern text is read as expression syntax and matching cannot backtrack
  * without bound: time is bounded by pattern segments × path segments × their lengths.
  */
 function patternMatcher(pattern: string): (path: string) => boolean {
-  const segments = pattern
-    .split("/")
-    // Adjacent `**` segments mean the same as one.
-    .filter((segment, index, all) => !(segment === "**" && all[index - 1] === "**"))
-    .map((segment) => (segment === "**" ? undefined : Array.from(segment)));
+  const segments = patternSegments(pattern).map((segment) =>
+    segment === "**" ? undefined : Array.from(segment),
+  );
   return (path) => {
     // By code point, so `?` takes one whole character.
     const names = path.split("/").map((name) => Array.from(name));
@@ -105,6 +110,29 @@ function patternMatcher(pattern: string): (path: string) => boolean {
     };
     return matchesFrom(0, 0);
   };
+}
+
+/** A segment that matches every name, such as `*` or `?*`: names are never empty. */
+const matchesEveryName = (segment: string) => /^(?:\*+\??\**|\?\*+)$/u.test(segment);
+
+/**
+ * A matcher for the directories below which a pattern matches every file, or `undefined` if its
+ * ending restricts names or depth. `drafts/**` and `drafts/**\/*` cover `drafts`, and
+ * `drafts/**\/*\/*` covers the directories in it.
+ */
+function coveredDirectories(pattern: string): ((path: string) => boolean) | undefined {
+  const segments = patternSegments(pattern);
+  // A trailing `**` needs a name to take, like `*`.
+  let names = segments.at(-1) === "**" ? 1 : 0;
+  let anyDepth = false;
+  while (segments.length > 0 && matchesEveryName(segments.at(-1)!)) {
+    if (segments.pop() === "**") anyDepth = true;
+    else names++;
+  }
+  if (!anyDepth) return undefined;
+  // The file itself takes one name; the directory's path must supply the others.
+  if (names > 1) segments.push("**", ...Array<string>(names - 1).fill("*"));
+  return segments.length === 0 ? () => true : patternMatcher(segments.join("/"));
 }
 
 /**
@@ -160,6 +188,11 @@ export interface CollectionGuideFilter {
    * name is not one of the usual repository files. Such a file deserves a note.
    */
   leavesOutUnusualName(path: string): boolean;
+  /**
+   * Whether one `exclude` pattern matches every file below a directory, so that it need not be
+   * read. False when only several patterns together do.
+   */
+  excludesDirectory(path: string): boolean;
   /** Whether a path relative to the configuration directory, with `/`, is a guide file. */
   matches(path: string): boolean;
 }
@@ -177,6 +210,9 @@ export function collectionGuideFilter(config: {
   const includePatterns = config.include ?? DEFAULT_COLLECTION_INCLUDE;
   const include = includePatterns.map(patternMatcher);
   const exclude = (config.exclude ?? []).map(patternMatcher);
+  const excludedDirectories = (config.exclude ?? []).flatMap(
+    (pattern) => coveredDirectories(pattern) ?? [],
+  );
   /** A Markdown file the patterns select, outside skipped directories, whatever its name. */
   const selects = (path: string): boolean => {
     const segments = path.split("/");
@@ -192,6 +228,7 @@ export function collectionGuideFilter(config: {
   };
   return {
     nested: includePatterns.some((pattern) => pattern.includes("/") || pattern === "**"),
+    excludesDirectory: (path) => excludedDirectories.some((matches) => matches(path)),
     matches(path) {
       const filename = path.slice(path.lastIndexOf("/") + 1);
       // `README` can be a guide: compilation decides, beside the configuration by frontmatter.

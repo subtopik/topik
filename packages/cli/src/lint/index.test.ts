@@ -2,6 +2,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
+import { PublicCompileError } from "@topik/core";
 import { CliError } from "../errors";
 import { PORTABLE_READS_NOTICE } from "../file-safety";
 import { lint, lintJsonReport } from "./index";
@@ -256,6 +257,14 @@ describe("lint command", () => {
       },
       { lines: [], id: "parse-error", severity: "error", message: "Content could not be parsed." },
     ]);
+  });
+
+  test("lintJsonReport names an unreadable directory in the message, not as a file", () => {
+    const error = new PublicCompileError("directory-read-failed", "blog/drafts.v1");
+    const [diagnostic] = lintJsonReport([], [{ error }]).diagnostics;
+    expect(diagnostic).toMatchObject({ id: "directory-read-failed", severity: "error" });
+    expect(diagnostic).not.toHaveProperty("file");
+    expect(diagnostic.message).toContain("blog/drafts.v1");
   });
 
   test("lintJsonReport counts a malformed level as the error it reports", () => {

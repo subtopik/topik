@@ -76,9 +76,11 @@ function failureDiagnostics(failure: LintFailure): LintJsonDiagnostic[] {
     .filter((document): document is string => document !== undefined);
   if (documents.length > 0) return documents.map((file) => ({ file, ...entry, message }));
   // Only a location that names a file: a missing page's navigation entry, such as `docs/intro`,
-  // stays in the message.
+  // stays in the message, and so does a directory, whose name can look like a file's.
   const location =
-    error instanceof PublicCompileError ? sanitizeTopikDiagnosticFile(error.location) : undefined;
+    error instanceof PublicCompileError && error.id !== "directory-read-failed"
+      ? sanitizeTopikDiagnosticFile(error.location)
+      : undefined;
   const file = location !== undefined && posix.extname(location) !== "" ? location : undefined;
   return [{ ...(file === undefined ? {} : { file }), ...entry, message }];
 }

@@ -25,7 +25,10 @@ export interface PreviewDiagnostics {
 }
 
 const ASSET_DIAGNOSTIC_ID = /^[A-Z0-9_]{1,64}$/u;
+/** The sanitizer's stand-in for a path it cannot show safely, which is not a location. */
 const UNSHOWN_PATH = "content";
+const shownPath = (sanitized: string | undefined) =>
+  sanitized === UNSHOWN_PATH ? undefined : sanitized;
 
 function positive(value: unknown): number | undefined {
   return Number.isSafeInteger(value) && (value as number) > 0 ? (value as number) : undefined;
@@ -37,8 +40,7 @@ function located(
   line?: number,
   column?: number,
 ): Pick<PreviewDiagnostic, "location" | "resource"> {
-  // The sanitizer's stand-in for a path it cannot show safely is not a location.
-  if (path === undefined || path === UNSHOWN_PATH) return {};
+  if (path === undefined) return {};
   // A preview location separates with `/`, and resources are keyed the same way.
   const slashPath = path.replaceAll("\\", "/");
   const location: PreviewDiagnosticLocation = { path: slashPath };
@@ -69,7 +71,7 @@ function fromContent(
     id: safe.id,
     message: safe.message,
     severity,
-    ...located(safe.file, resources, safe.lines[0], safe.column),
+    ...located(shownPath(safe.file), resources, safe.lines[0], safe.column),
   };
 }
 
@@ -97,7 +99,7 @@ function fromError(error: unknown, resources: ResourcesByPath): PreviewDiagnosti
     const diagnostics = error.diagnostics.map((diagnostic) => {
       const path =
         typeof diagnostic.location?.path === "string"
-          ? sanitizeTopikDiagnosticFile(diagnostic.location.path)
+          ? shownPath(sanitizeTopikDiagnosticFile(diagnostic.location.path))
           : undefined;
       return {
         id: ASSET_DIAGNOSTIC_ID.test(diagnostic.id) ? diagnostic.id : "asset-compilation-failed",

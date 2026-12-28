@@ -12,7 +12,13 @@ import { failSourcePlan as block } from "./diagnostics";
 import { collectMetadataEdits } from "./metadata";
 import { markdownFrontmatter } from "../compile/frontmatter";
 import { sourceMarkdownSections, type SourceProject, type SourceTreeFile } from "./project";
-import { encodeSource, patchFrontmatterFields, sourceHash, yamlBlock } from "./syntax";
+import {
+  decodeSource,
+  encodeSource,
+  patchFrontmatterFields,
+  sourceHash,
+  yamlBlock,
+} from "./syntax";
 
 /** A resource with a Markdown source document. */
 export type WritableDocument = Guide | WikiPage | CoursePage;
@@ -198,6 +204,12 @@ export function authoredBody(
   return formatted.formatted;
 }
 
+/** The line ending for new text: CRLF if the text has any, and a lone CR if it has no other. */
+function lineEnding(text: string): string {
+  if (text.includes("\r\n")) return "\r\n";
+  return text.includes("\r") && !text.includes("\n") ? "\r" : "\n";
+}
+
 export function writeMarkdown(
   base: SourceTreeFile | undefined,
   prior: WritableDocument | undefined,
@@ -279,8 +291,9 @@ export function writeMarkdown(
     )
       updates.authors = desired.spec.authors;
   }
-  const eol = sections?.raw.includes("\r\n") ? "\r\n" : "\n";
-  const writtenBody = bodyChanged && eol === "\r\n" ? body.replace(/(?<!\r)\n/g, eol) : body;
+  const raw = sections?.raw ?? "";
+  const eol = lineEnding(raw);
+  const writtenBody = bodyChanged && eol !== "\n" ? body.replace(/(?<!\r)\n/g, eol) : body;
   if (!Object.keys(updates).length)
     return encodeSource(
       sections
@@ -288,17 +301,14 @@ export function writeMarkdown(
         : writtenBody,
     );
   if (sections?.frontmatter !== undefined && sections.frontmatterRange) {
-    const patched = patchFrontmatterFields(sections.frontmatter, updates, eol);
+    // The header can use another line ending than the body.
+    const header = raw.slice(0, raw.length - sections.body.length);
+    const patched = patchFrontmatterFields(sections.frontmatter, updates, lineEnding(header));
     // Nonempty frontmatter text excludes the line break before its closing fence.
     // An appended or removed final entry must not leave a blank line before it.
     let frontmatter = patched.bytes;
-    const eolBytes = encodeSource(eol);
-    if (
-      sections.frontmatter &&
-      !/[\r\n]$/.test(sections.frontmatter) &&
-      Buffer.from(frontmatter.slice(-eolBytes.length)).equals(eolBytes)
-    )
-      frontmatter = frontmatter.slice(0, -eolBytes.length);
+    if (sections.frontmatter && !/[\r\n]$/.test(sections.frontmatter))
+      frontmatter = encodeSource(decodeSource(frontmatter).replace(/(?:\r\n|\r|\n)$/, ""));
     return new Uint8Array(
       Buffer.concat([
         base!.bytes.slice(0, sections.frontmatterRange.start),

@@ -323,14 +323,27 @@ async function listGuideFiles(
   filter: CollectionGuideFilter,
   leftOut: string[],
 ): Promise<string[]> {
-  const entries = await readdir(relativeDir === "" ? dir : join(dir, relativeDir), {
-    withFileTypes: true,
-  });
+  let entries;
+  try {
+    entries = await readdir(join(dir, relativeDir), { withFileTypes: true });
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    // A listed directory that vanished may only have moved, so its guides are not dropped.
+    throw new PublicCompileError("directory-read-failed", relativeDir, {
+      cause: error,
+      reason: code === "ENOENT" || code === "ENOTDIR" ? "changed-during-read" : undefined,
+    });
+  }
   const files: string[] = [];
   for (const entry of entries) {
     const path = relativeDir === "" ? entry.name : `${relativeDir}/${entry.name}`;
     if (filter.matches(path)) files.push(path);
-    else if (filter.nested && entry.isDirectory() && !isSkippedCollectionDirectory(entry.name))
+    else if (
+      filter.nested &&
+      entry.isDirectory() &&
+      !isSkippedCollectionDirectory(entry.name) &&
+      !filter.excludesDirectory(path)
+    )
       files.push(...(await listGuideFiles(dir, path, filter, leftOut)));
     else if (entry.isFile() && filter.leavesOutUnusualName(path)) leftOut.push(path);
   }

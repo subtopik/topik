@@ -49,6 +49,7 @@ const KIND_BY_ID: Record<PublicCompileErrorId, CompileFailureKind> = {
   "config-parse-failed": "configuration",
   "config-read-failed": "configuration",
   "file-safe-read-unsupported": "environment",
+  "directory-read-failed": "content",
   "file-not-regular": "content",
   "file-outside-compilation-root": "content",
   "frontmatter-invalid": "content",

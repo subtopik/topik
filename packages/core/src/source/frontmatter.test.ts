@@ -45,7 +45,7 @@ const emptyHeaders = [
   "---\n# keep\u2029comment\n---\n",
   "---\n# first\r# second\n---\n",
 ];
-test.each(emptyHeaders.flatMap((header) => ["\n", "\r\n"].map((eol) => ({ header, eol }))))(
+test.each(emptyHeaders.flatMap((header) => ["\n", "\r\n", "\r"].map((eol) => ({ header, eol }))))(
   "empty frontmatter supports title insertion and exact no-op: $header with $eol",
   async ({ header, eol }) => {
     const raw = (header + "# Original\n\nExact **body**.\n").replaceAll("\n", eol);
@@ -115,27 +115,77 @@ test.each(["", "# comment\n", "null\n", "[]\n", "title: first\ntitle: second\n"]
   },
 );
 
-test.each(["\n", "\r\n"])("empty metadata insertion replays exact UTF-8 ranges with %j", (eol) => {
-  const raw = `# Café${eol}  # tail`;
-  const result = patchFrontmatterFields(raw, { title: "Edited", description: undefined }, eol);
-  expect(result.edits).toMatchObject([
-    { start: encodeSource(raw).length, end: encodeSource(raw).length },
-  ]);
+test.each(["\n", "\r\n", "\r"])(
+  "empty metadata insertion replays exact UTF-8 ranges with %j",
+  (eol) => {
+    const raw = `# Café${eol}  # tail`;
+    const result = patchFrontmatterFields(raw, { title: "Edited", description: undefined }, eol);
+    expect(result.edits).toMatchObject([
+      { start: encodeSource(raw).length, end: encodeSource(raw).length },
+    ]);
+    expect(replaySourceByteEdits(encodeSource(raw), result.edits)).toEqual(result.bytes);
+    expect(decodeSource(result.bytes)).toBe(`${raw}${eol}title: Edited${eol}`);
+    expect(patchFrontmatterFields(raw, { description: undefined }, eol)).toEqual({
+      bytes: encodeSource(raw),
+      edits: [],
+    });
+    expect(() => patchFrontmatterFields("null", { title: "Edited" }, eol)).toThrow();
+    expect(() => patchFrontmatterFields(raw, { "labels/new": "value" }, eol)).toThrow();
+  },
+);
+
+test.each([
+  ["title: A\rslug: z", { title: "Edited" }, "\r", 'title: "Edited"\rslug: z'],
+  ["title: Café\rslug: z", { slug: undefined }, "\r", "title: Café\r"],
+  ["tags:\r- a\r- b\rslug: z", { tags: ["c"] }, "\r", "tags:\r- c\rslug: z"],
+  ["labels:\r  a: b\rslug: z", { "labels/c": "d" }, "\r", "labels:\r  a: b\r  c: d\rslug: z"],
+  [
+    "text: |\r  one\r  two\rslug: z",
+    { slug: "y\nx" },
+    "\r",
+    'text: |\r  one\r  two\rslug: "y\\nx"',
+  ],
+  ["# comment\rtitle: A", { title: "Edited" }, "\n", '# comment\rtitle: "Edited"'],
+  ["# é\rtitle: A\nslug: z", { id: "b" }, "\n", "# é\rtitle: A\nslug: z\nid: b\n"],
+  ["a: 1\r\nb: 2\rc: 3", { b: 4, d: 5 }, "\r\n", "a: 1\r\nb: 4\rc: 3\r\nd: 5\r\n"],
+])("frontmatter %j with lone CRs keeps its line endings", (raw, updates, eol, expected) => {
+  const result = patchFrontmatterFields(raw, updates, eol);
+  expect(decodeSource(result.bytes)).toBe(expected);
   expect(replaySourceByteEdits(encodeSource(raw), result.edits)).toEqual(result.bytes);
-  expect(decodeSource(result.bytes)).toBe(`${raw}${eol}title: Edited${eol}`);
-  expect(patchFrontmatterFields(raw, { description: undefined }, eol)).toEqual({
-    bytes: encodeSource(raw),
-    edits: [],
+});
+
+test.each([
+  ["\n", ""],
+  ["\r\n", ""],
+  ["\n", "\uFEFF"],
+  ["\r\n", "\uFEFF"],
+])("a new body that starts like frontmatter is refused with %j and BOM %j", async (eol, bom) => {
+  const project = await projectFor(`${bom}# A\n\nx\n`.replaceAll("\n", eol));
+  const update = (value: string) => {
+    const desired = structuredClone(project.compilation.resources);
+    const guide = desired.find((resource): resource is Guide => resource.type === "Guide")!;
+    guide.spec.content.value = value.replaceAll("\n", eol);
+    return planSourceUpdates({
+      project,
+      expectedTreeDigest: project.treeDigest,
+      packageCohort: cohort,
+      desiredResources: desired,
+      operations: [{ kind: "update", resource: `Guide/${guide.name}` }],
+      authority: authority(project),
+    });
+  };
+  // A reader of this content takes the block as frontmatter, which no file body can express.
+  expect(await update("---\n\nfoo: 1\n\n---\n")).toMatchObject({
+    ok: false,
+    diagnostics: [{ code: "content-unrepresentable" }],
   });
-  expect(() => patchFrontmatterFields("null", { title: "Edited" }, eol)).toThrow();
-  expect(() => patchFrontmatterFields(raw, { "labels/new": "value" }, eol)).toThrow();
-  expect(() =>
-    patchFrontmatterFields("# comment\rtitle: Existing", { title: "Edited" }, eol),
-  ).toThrow();
+  // Spelled `***`, as compilation does, the same rules can be written.
+  const written = await update("***\n\nfoo: 1\n\n---\n\n# A\n");
+  expect(written.ok, JSON.stringify(written)).toBe(true);
 });
 
 test.each(
-  ["\n", "\r\n"].flatMap((eol) =>
+  ["\n", "\r\n", "\r"].flatMap((eol) =>
     ["metadata", "body", "both", "noop"].map((change) => ({ eol, change })),
   ),
 )(
@@ -204,7 +254,44 @@ test.each(
   },
 );
 
-test.each(["\n", "\r\n"])(
+test.each([
+  ["\r", "\n"],
+  ["\r", "\r\n"],
+  ["\n", "\r\n"],
+  ["\r\n", "\n"],
+])(
+  "metadata edits use the line ending %j of the header, not %j of the body",
+  async (eol, bodyEol) => {
+    const body = `# A${bodyEol}${bodyEol}Text.${bodyEol}`;
+    const project = await projectFor(
+      `---\ntitle: A\ndescription: Old\n---\n`.replaceAll("\n", eol) + body,
+    );
+    const update = async (edit: (spec: Guide["spec"]) => void) => {
+      const desired = structuredClone(project.compilation.resources);
+      const guide = desired.find((resource): resource is Guide => resource.type === "Guide")!;
+      edit(guide.spec);
+      const planned = await planSourceUpdates({
+        project,
+        expectedTreeDigest: project.treeDigest,
+        packageCohort: cohort,
+        desiredResources: desired,
+        operations: [{ kind: "update", resource: `Guide/${guide.name}` }],
+        authority: authority(project),
+      });
+      if (!planned.ok) throw new Error(JSON.stringify(planned));
+      const { tree } = planned.plan.candidate;
+      return decodeSource(tree.find((entry) => entry.path === "post.md")!.bytes);
+    };
+    expect(await update((spec) => delete spec.description)).toBe(
+      `---\ntitle: A\n---\n`.replaceAll("\n", eol) + body,
+    );
+    expect(await update((spec) => (spec.tags = ["x"]))).toContain(
+      `description: Old${eol}tags:${eol}`,
+    );
+  },
+);
+
+test.each(["\n", "\r\n", "\r"])(
   "first metadata insertion keeps a headerless BOM at byte zero with %j",
   async (eol) => {
     const body = "# Original\n\nExact **body**.\n".replaceAll("\n", eol);

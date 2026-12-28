@@ -120,9 +120,16 @@ function emptyFrontmatter(raw: string): boolean {
   return raw.split(/\r\n|\r|\n/).every((line) => /^[ \t]*(?:#[^\r\n]*)?$/.test(line));
 }
 
+/**
+ * Compilation ends frontmatter lines at a lone CR, and the YAML parser does not. LF takes as many
+ * bytes, so offsets in the result are offsets in `raw`.
+ */
+const loneCrToLf = (raw: string): string => raw.replace(/\r(?!\n)/gu, "\n");
+
 export function inspectFrontmatterSyntax(
-  raw: string,
+  source: string,
 ): Pick<ReturnType<typeof inspectSourceSyntax>, "fields" | "value"> {
+  const raw = loneCrToLf(source);
   if (!emptyFrontmatter(raw)) return inspectSourceSyntax(raw);
   parseSafeConfigurationYaml(raw);
   return {
@@ -136,6 +143,23 @@ export function patchFrontmatterFields(
   updates: Readonly<Record<string, unknown>>,
   eol: string,
 ): { bytes: Uint8Array; edits: SourceByteEdit[] } {
+  const parsed = loneCrToLf(raw);
+  if (parsed !== raw || eol === "\r") {
+    // Plan on the text the parser reads, then apply the edits to the original bytes.
+    const base = encodeSource(raw);
+    const edits = patchFrontmatterFields(parsed, updates, eol === "\r" ? "\n" : eol).edits.map(
+      (edit) => ({
+        ...edit,
+        oldSha256: sourceHash(base.slice(edit.start, edit.end)),
+        // Values are written with escaped line breaks, so every LF here ends a line.
+        replacement:
+          eol === "\r"
+            ? encodeSource(decodeSource(edit.replacement).replaceAll("\n", eol))
+            : edit.replacement,
+      }),
+    );
+    return { bytes: replaySourceByteEdits(base, edits), edits };
+  }
   if (!emptyFrontmatter(raw)) return patchSourceFields(raw, updates, false, eol);
   const syntax = inspectFrontmatterSyntax(raw);
   const base = encodeSource(raw);

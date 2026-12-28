@@ -248,8 +248,9 @@ Compilations are serialized, and filesystem notifications are coalesced:
 
 - A compilation starts once no notification has arrived for `debounceMs`
   milliseconds.
-- Notifications during a running compilation are not delayed further; they cause
-  one more compilation after it.
+- Notifications during a running compilation cause one more compilation after it,
+  once no notification has arrived for `debounceMs`. While more keep arriving, these
+  waits add up to at most ten times `debounceMs`; after that it starts at once.
 - A candidate invalidated by a notification during its compilation is discarded
   before publication.
 - Closing the watcher prevents pending results from being committed.

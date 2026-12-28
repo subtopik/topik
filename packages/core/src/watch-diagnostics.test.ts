@@ -98,6 +98,13 @@ describe("previewErrorDiagnostics", () => {
     ]);
   });
 
+  test("keeps the location of a directory named content", () => {
+    const error = new PublicCompileError("directory-read-failed", "content");
+    expect(previewErrorDiagnostics(error, new Map()).diagnostics).toMatchObject([
+      { id: "directory-read-failed", location: { path: "content" } },
+    ]);
+  });
+
   test("reports a public compile error with its location and resource", () => {
     const error = new PublicCompileError("author-not-found", "people/alice.yaml");
     expect(previewErrorDiagnostics(error, resources)).toEqual({

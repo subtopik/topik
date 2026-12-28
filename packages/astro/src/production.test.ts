@@ -1,7 +1,9 @@
 import { execFile } from "node:child_process";
 import {
   access,
+  appendFile,
   chmod,
+  cp,
   mkdir,
   mkdtemp,
   readFile,
@@ -55,7 +57,83 @@ describe("Astro production Asset delivery", () => {
     expect(html).not.toContain("/assets/sha256/");
     expect(html).not.toContain("hero.png");
     expect(html).not.toContain("manual.pdf");
+    expect(
+      navigationSlugs(await readFile(join(root, "dist/navigation/index.html"), "utf8")),
+    ).toEqual(["intro"]);
+    // The route exists only if `getStaticPaths()` saw the navigation.
+    expect(await readFile(join(root, "dist/pages/intro/index.html"), "utf8")).toContain("intro");
   }, 15_000);
+
+  test.each([false, true])(
+    "a deployed server reads its navigation from the build, without the source (two integrations=%s)",
+    async (separate) => {
+      const root = await createFixture({ server: true, secondWiki: "other-wiki", separate });
+      roots.push(root);
+      expect(await buildFixture(root)).not.toContain("Several wikis use the loader name");
+      await rm(join(root, "content"), { recursive: true });
+
+      const page = await fetchNavigation(root);
+      expect(page.status).toBe(200);
+      expect(navigationSlugs(await page.text())).toEqual(
+        separate ? ["intro", "second", "copied"] : ["intro", "second"],
+      );
+    },
+    15_000,
+  );
+
+  test("two built sites in one process keep their own navigation", async () => {
+    const [first, second] = await Promise.all([
+      createFixture({ server: true }),
+      createFixture({ server: true }),
+    ]);
+    roots.push(first, second);
+    await writeFile(
+      join(second, "content/wiki/wiki.yaml"),
+      "id: docs\ntitle: Docs\nnavigation:\n  - type: page\n    slug: other\n    source: intro\n",
+    );
+    await Promise.all([buildFixture(first), buildFixture(second)]);
+
+    const slugs = [];
+    for (const root of [first, second, first])
+      slugs.push(navigationSlugs(await (await fetchNavigation(root)).text()));
+    expect(slugs).toEqual([["intro"], ["other"], ["intro"]]);
+  }, 30_000);
+
+  test("a deployed server refuses to guess between wikis that share a loader name", async () => {
+    const root = await createFixture({ server: true, secondWiki: "production-wiki" });
+    roots.push(root);
+    expect(await buildFixture(root)).toContain(
+      'Several wikis use the loader name "production-wiki"',
+    );
+
+    // Astro logs the error, which names the loader, and answers with an error page.
+    expect((await fetchNavigation(root)).status).toBe(500);
+  }, 15_000);
+
+  test.each([
+    ["guidesLoader, wikiLoader", true],
+    ["guidesLoader", false],
+  ])(
+    "a build warns that an external package cannot carry navigation (%s: %s)",
+    async (loaders, warns) => {
+      const root = await createFixture({ server: true });
+      roots.push(root);
+      const config = join(root, "astro.config.mjs");
+      await writeFile(
+        config,
+        (await readFile(config, "utf8"))
+          .replace(
+            "defineConfig({",
+            'defineConfig({ vite: { ssr: { external: ["@topik/astro"] } },',
+          )
+          .replace("loaders: [guidesLoader, wikiLoader]", `loaders: [${loaders}]`),
+      );
+
+      const log = await buildFixture(root);
+      expect(log.includes("@topik/astro is listed as external")).toBe(warns);
+    },
+    15_000,
+  );
 
   test.each([false, true])(
     "deployment base prefixes assets in a real build (server=%s)",
@@ -294,8 +372,28 @@ describe("Astro production Asset delivery", () => {
   }, 15_000);
 });
 
+/** The page slugs that the fixture's navigation page rendered. */
+function navigationSlugs(html: string): string[] {
+  return [...html.matchAll(/<li>([^<]*)<\/li>/gu)].map((match) => match[1]);
+}
+
+async function fetchNavigation(root: string): Promise<Response> {
+  const server = (await import(
+    `${pathToFileURL(join(root, "dist/server/entry.mjs")).href}?navigation`
+  )) as { fetch: (request: Request) => Promise<Response> };
+  return server.fetch(new Request("http://example.test/navigation/"));
+}
+
 async function createFixture(
-  options: { opaqueDownload?: boolean; server?: boolean; base?: string } = {},
+  options: {
+    opaqueDownload?: boolean;
+    server?: boolean;
+    base?: string;
+    /** The loader name of a second wiki. */
+    secondWiki?: string;
+    /** Register the second wiki in an integration of its own, next to one from another package copy. */
+    separate?: boolean;
+  } = {},
 ): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), "topik-astro-production-"));
   await symlink(WORKSPACE_NODE_MODULES, join(root, "node_modules"), "dir");
@@ -341,13 +439,59 @@ async function createFixture(
     join(root, "topik-loaders.mjs"),
     `import { createProjectAssetNameGenerator } from "@topik/core";\nimport { topikGuidesLoader, topikWikiLoader } from ${JSON.stringify(TOPIK_ASTRO_SOURCE)};\nexport const guidesLoader = topikGuidesLoader({ dir: new URL("./content/guides", import.meta.url).pathname, name: "production-guides", assets: { generateName: createProjectAssetNameGenerator({ projectRoot: new URL("./content", import.meta.url).pathname, projectNamespace: "astro-project" }) } });\nexport const wikiLoader = topikWikiLoader({ dir: new URL("./content/wiki", import.meta.url).pathname, name: "production-wiki", assets: { generateName: createProjectAssetNameGenerator({ projectRoot: new URL("./content", import.meta.url).pathname, projectNamespace: "astro-project" }) } });\n`,
   );
+  if (options.secondWiki !== undefined) {
+    await mkdir(join(root, "content/second"));
+    await writeFile(
+      join(root, "content/second/wiki.yaml"),
+      "id: second\ntitle: Second\nnavigation:\n  - second\n",
+    );
+    await writeFile(join(root, "content/second/second.md"), "# Second\n");
+    await appendFile(
+      join(root, "topik-loaders.mjs"),
+      `export const secondLoader = topikWikiLoader({ dir: new URL("./content/second", import.meta.url).pathname, name: ${JSON.stringify(options.secondWiki)} });\n`,
+    );
+  }
+  if (options.separate === true) {
+    // A second copy of the package has a loader registry of its own.
+    await cp(import.meta.dirname, join(root, "package-copy"), {
+      recursive: true,
+      filter: (path) => !path.includes("__fixtures__") && !path.endsWith(".test.ts"),
+    });
+    await mkdir(join(root, "content/copied"));
+    await writeFile(
+      join(root, "content/copied/wiki.yaml"),
+      "id: copied\ntitle: Copied\nnavigation:\n  - copied\n",
+    );
+    await writeFile(join(root, "content/copied/copied.md"), "# Copied\n");
+    await appendFile(
+      join(root, "topik-loaders.mjs"),
+      `import { topikWikiLoader as copyWikiLoader } from "./package-copy/index.ts";\nexport const copyLoader = copyWikiLoader({ dir: new URL("./content/copied", import.meta.url).pathname, name: "copy" });\n`,
+    );
+  }
+  const wikiLoaders = [
+    "wikiLoader",
+    ...(options.secondWiki === undefined ? [] : ["secondLoader"]),
+    ...(options.separate === true ? ["copyLoader"] : []),
+  ].join(", ");
+  await writeFile(
+    join(root, "src/pages/navigation.astro"),
+    `---\nimport { ${wikiLoaders} } from "../../topik-loaders.mjs";\nconst nodes = (await Promise.all([${wikiLoaders}].map((loader) => loader.getNavigation()))).flat();\n---\n<ul>{nodes.map((node) => <li>{node.slug}</li>)}</ul>\n`,
+  );
+  if (options.server !== true) {
+    await mkdir(join(root, "src/pages/pages"));
+    await writeFile(
+      join(root, "src/pages/pages/[slug].astro"),
+      `---\nimport { wikiLoader } from "../../../topik-loaders.mjs";\nexport async function getStaticPaths() { return (await wikiLoader.getNavigation()).map((node) => ({ params: { slug: node.slug } })); }\n---\n<p>{Astro.params.slug}</p>\n`,
+    );
+  }
   await writeFile(
     join(root, "src/content.config.mjs"),
     `import { defineCollection } from "astro:content";\nimport { guidesLoader, wikiLoader } from "../topik-loaders.mjs";\nexport const collections = { guides: defineCollection({ loader: guidesLoader }), wiki: defineCollection({ loader: wikiLoader }) };\n`,
   );
+  // Astro keeps the content store in its cache, by default in the shared `node_modules`.
   await writeFile(
     join(root, "astro.config.mjs"),
-    `import { defineConfig } from "astro/config";\nimport { topik } from ${JSON.stringify(TOPIK_ASTRO_SOURCE)};\nimport { guidesLoader, wikiLoader } from "./topik-loaders.mjs";\n${options.server === true ? 'import testAdapter from "./test-adapter.mjs";\n' : ""}export default defineConfig({ base: ${JSON.stringify(options.base ?? "/")}, ${options.server === true ? 'output: "server", adapter: testAdapter(), ' : ""}integrations: [topik({ loaders: [guidesLoader, wikiLoader] })] });\n`,
+    `import { defineConfig } from "astro/config";\nimport { topik } from ${JSON.stringify(TOPIK_ASTRO_SOURCE)};\nimport { guidesLoader, ${wikiLoaders} } from "./topik-loaders.mjs";\n${options.separate === true ? 'import { topik as topikCopy } from "./package-copy/index.ts";\n' : ""}${options.server === true ? 'import testAdapter from "./test-adapter.mjs";\n' : ""}export default defineConfig({ cacheDir: "./.cache", base: ${JSON.stringify(options.base ?? "/")}, ${options.server === true ? 'output: "server", adapter: testAdapter(), ' : ""}integrations: [topik({ loaders: [guidesLoader, ${options.separate === true ? "] }), topikCopy({ loaders: [copyLoader] }), topik({ loaders: [wikiLoader] }), topik({ loaders: [wikiLoader, secondLoader" : wikiLoaders}] })] });\n`,
   );
   if (options.server === true) {
     await writeFile(
@@ -366,12 +510,14 @@ async function createFixture(
   return root;
 }
 
-async function buildFixture(root: string): Promise<void> {
+/** Builds the site and returns its log. */
+async function buildFixture(root: string): Promise<string> {
   try {
-    await execFileAsync(ASTRO_CLI, ["build", "--force"], {
+    const { stdout, stderr } = await execFileAsync(ASTRO_CLI, ["build", "--force"], {
       cwd: root,
       env: { ...process.env, NO_COLOR: "1" },
     });
+    return `${stdout}\n${stderr}`;
   } catch (error) {
     const output = error as Error & { stderr?: string; stdout?: string };
     throw new Error(

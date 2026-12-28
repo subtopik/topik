@@ -1,10 +1,20 @@
 import { type AssetCompilationResult, type AssetPayload, type CompiledAsset } from "@topik/core";
+import type { Wiki, WikiNavNode } from "@topik/schema/wiki/v1";
 import type { Loader } from "astro/loaders";
 
 interface TopikAssetSnapshot {
   assets: readonly CompiledAsset[];
   assetsByName: ReadonlyMap<string, CompiledAsset>;
   payloadsByPath: ReadonlyMap<string, AssetPayload>;
+  /** The navigation of a compiled Wiki; absent for guides and before a compilation. */
+  navigation?: WikiNavNode[];
+}
+
+/** A Wiki loader's navigation as a build embeds it. */
+export interface TopikBuiltNavigation {
+  name: string;
+  sourceRoot: string;
+  navigation: WikiNavNode[];
 }
 
 interface TopikAssetLoaderIdentity {
@@ -230,6 +240,47 @@ export function collectTopikAssetUrls(
   return urls;
 }
 
+export function hasTopikWikiLoader(loaders: readonly TopikAssetLoader[]): boolean {
+  return loaders.some(
+    (loader) => registeredLoaders.get(loader)?.logicalSnapshot.identity.kind === "wiki",
+  );
+}
+
+/** The navigation of every Wiki loader, for the built site to read without the source. */
+export function collectTopikNavigation(
+  loaders: readonly TopikAssetLoader[],
+): readonly TopikBuiltNavigation[] {
+  assertTopikAssetLoaders(loaders);
+  const logicalSnapshots = new Set(
+    loaders.map((loader) => registeredLoaders.get(loader)!.logicalSnapshot),
+  );
+  return [...logicalSnapshots].flatMap((logical) => {
+    const { navigation } = currentSnapshot(logical);
+    const { name, sourceRoot } = logical.identity;
+    return navigation === undefined ? [] : [{ name, sourceRoot, navigation }];
+  });
+}
+
+// The integration's build plugin binds this name; it is undeclared everywhere else.
+declare const __TOPIK_ASTRO_NAVIGATION__: readonly TopikBuiltNavigation[] | undefined;
+
+/**
+ * The navigation embedded in a built site, or undefined outside one. A bundled loader can resolve
+ * its directory to another path than at build time, so the loader name identifies it; the
+ * directory only tells loaders with one name apart.
+ */
+export function builtTopikNavigation(name: string, sourceRoot: string): WikiNavNode[] | undefined {
+  if (typeof __TOPIK_ASTRO_NAVIGATION__ === "undefined") return undefined;
+  const built = __TOPIK_ASTRO_NAVIGATION__.filter((entry) => entry.name === name);
+  if (built.length <= 1) return built[0]?.navigation;
+  const match = built.find((entry) => entry.sourceRoot === sourceRoot);
+  if (match === undefined)
+    throw new Error(
+      `Several wikis use the loader name ${JSON.stringify(name)}. Give each topikWikiLoader its own name to read its navigation in a built site.`,
+    );
+  return match.navigation;
+}
+
 function getLogicalSnapshot(identity: TopikAssetLoaderIdentity): LogicalTopikAssetSnapshot {
   const registry = logicalSnapshotRegistry();
   const key = JSON.stringify([identity.kind, identity.sourceRoot, identity.name]);
@@ -265,6 +316,7 @@ function currentSnapshot(logical: LogicalTopikAssetSnapshot): TopikAssetSnapshot
 function refreshSourceSnapshot(logical: LogicalTopikAssetSnapshot): void {
   const assetsByName = new Map<string, CompiledAsset>();
   const payloadsByPath = new Map<string, AssetPayload>();
+  let navigation: WikiNavNode[] | undefined;
   for (const [owner, source] of logical.sourceOwners) {
     if (!source.isActive()) {
       logical.sourceOwners.delete(owner);
@@ -273,11 +325,13 @@ function refreshSourceSnapshot(logical: LogicalTopikAssetSnapshot): void {
     }
     for (const asset of source.current.assets) assetsByName.set(asset.name, asset);
     for (const [path, payload] of source.current.payloadsByPath) payloadsByPath.set(path, payload);
+    navigation = source.current.navigation ?? navigation;
   }
   logical.current = {
     assets: Object.freeze([...assetsByName.values()]),
     assetsByName,
     payloadsByPath,
+    navigation,
   };
 }
 
@@ -294,6 +348,7 @@ function createSnapshot(
   const assets = result.resources
     .filter((resource): resource is CompiledAsset => resource.type === "Asset")
     .map((asset) => Object.freeze({ ...asset, spec: Object.freeze({ ...asset.spec }) }));
+  const wiki = result.resources.find((resource): resource is Wiki => resource.type === "Wiki");
   const payloads = result.payloads.map((payload) =>
     Object.freeze({
       ...payload,
@@ -305,6 +360,7 @@ function createSnapshot(
     assets: Object.freeze(assets),
     assetsByName: new Map(assets.map((asset) => [asset.name, asset])),
     payloadsByPath: new Map(payloads.map((payload) => [payload.path, payload])),
+    navigation: wiki && (wiki.spec.navigation ?? []),
   };
 }
 

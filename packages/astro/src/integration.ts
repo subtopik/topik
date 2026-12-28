@@ -9,7 +9,9 @@ import {
   assertTopikAssetLoaders,
   collectTopikAssetPayloads,
   collectTopikAssetUrls,
+  collectTopikNavigation,
   findTopikAssetPayload,
+  hasTopikWikiLoader,
   refreshTopikAssetSnapshots,
   setTopikAssetBase,
   type TopikAssetLoader,
@@ -34,6 +36,13 @@ export const PORTABLE_PUBLICATION_NOTICE =
   "This platform cannot anchor file access to the output directory, so Topik checks paths and file identity when it writes blobs/. Build only in a workspace you trust.";
 const VIRTUAL_SNAPSHOT_ID = "virtual:@topik/astro/asset-snapshot";
 const RESOLVED_VIRTUAL_SNAPSHOT_ID = `\0${VIRTUAL_SNAPSHOT_ID}`;
+const VIRTUAL_NAVIGATION_ID = "virtual:@topik/astro/navigation";
+const RESOLVED_VIRTUAL_NAVIGATION_ID = `\0${VIRTUAL_NAVIGATION_ID}`;
+const NAVIGATION_PLUGIN = "@topik/astro:navigation";
+/** The free name that `builtTopikNavigation` reads. */
+const NAVIGATION_BINDING = "__TOPIK_ASTRO_NAVIGATION__";
+const EXTERNAL_PACKAGE_WARNING =
+  "@topik/astro is listed as external, so the build cannot embed the wiki navigation and getNavigation() needs the source files at runtime. Remove it from `ssr.external`.";
 
 export function topik(options: TopikOptions): AstroIntegration {
   assertTopikAssetLoaders(options.loaders);
@@ -69,7 +78,9 @@ export function topik(options: TopikOptions): AstroIntegration {
           const middleware = new URL("topik-asset-middleware.mjs", codegenDir);
           await writeFile(middleware, productionMiddlewareSource(base), { encoding: "utf8" });
           addMiddleware({ entrypoint: middleware, order: "pre" });
-          updateConfig({ vite: { plugins: [snapshotPlugin(loaders, base)] } });
+          updateConfig({
+            vite: { plugins: [snapshotPlugin(loaders, base), navigationPlugin(loaders)] },
+          });
         }
       },
       "astro:build:start": async () => {
@@ -151,6 +162,69 @@ function snapshotPlugin(loaders: readonly TopikAssetLoader[], base: string) {
       ]);
       const urls = [...collectTopikAssetUrls(loaders)];
       return `const decode = (value) => Uint8Array.from(atob(value), (character) => character.charCodeAt(0));\nexport const topikAssetPayloads = new Map(${JSON.stringify(records)}.map(([path, mediaType, size, bytes, attachment]) => [path, { bytes: decode(bytes), mediaType, size, attachment }]));\nexport const topikAssetUrls = new Map(${JSON.stringify(urls)});\n`;
+    },
+  };
+}
+
+/**
+ * Bind the compiled navigation in the bundled loader module itself. A global set by the middleware
+ * would come too late for `getStaticPaths()` and be shared by every built site in one process.
+ */
+function navigationPlugin(loaders: readonly TopikAssetLoader[]) {
+  const collect = () => collectTopikNavigation(loaders);
+  let collectors = [collect];
+  let warnOnce: (message: string) => void = () => {};
+  return {
+    name: NAVIGATION_PLUGIN,
+    api: { collect },
+    // A site can register several integrations, but the loader module takes one binding. Each one
+    // collects for itself: it may come from another copy of this package.
+    configResolved(config: {
+      plugins: readonly { name: string; api?: unknown }[];
+      logger: { warnOnce(message: string): void };
+      environments: Record<string, { resolve: { external?: true | string[] } }>;
+    }) {
+      warnOnce = (message) => config.logger.warnOnce(message);
+      collectors = config.plugins
+        .filter((plugin) => plugin.name === NAVIGATION_PLUGIN)
+        .map((plugin) => (plugin.api as { collect: typeof collect }).collect);
+      if (!hasTopikWikiLoader(loaders)) return;
+      for (const { resolve } of Object.values(config.environments)) {
+        // An explicit entry wins over `noExternal`.
+        if (Array.isArray(resolve.external) && resolve.external.includes("@topik/astro"))
+          warnOnce(EXTERNAL_PACKAGE_WARNING);
+      }
+    },
+    // Only a bundled loader module can carry the navigation, also in Astro's own environments.
+    configEnvironment(name: string) {
+      return name === "client" ? undefined : { resolve: { noExternal: ["@topik/astro"] } };
+    },
+    resolveId(id: string) {
+      return id === VIRTUAL_NAVIGATION_ID ? RESOLVED_VIRTUAL_NAVIGATION_ID : undefined;
+    },
+    load(id: string) {
+      if (id !== RESOLVED_VIRTUAL_NAVIGATION_ID) return undefined;
+      const records = new Map(
+        collectors
+          .flatMap((collector) => collector())
+          .map((record) => [JSON.stringify([record.name, record.sourceRoot]), record]),
+      );
+      const names = [...records.values()].map((record) => record.name);
+      // Not an error: directories that stay the same in the built site still tell the wikis apart.
+      for (const name of new Set(names.filter((name, index) => names.indexOf(name) !== index)))
+        warnOnce(
+          `Several wikis use the loader name ${JSON.stringify(name)}. If bundling changes their directories, as with \`import.meta.url\`, getNavigation() fails in the built site. Give each topikWikiLoader its own name.`,
+        );
+      return `export default ${JSON.stringify([...records.values()])};\n`;
+    },
+    transform(code: string) {
+      if (!code.includes(`typeof ${NAVIGATION_BINDING}`)) return undefined;
+      if (code.includes(`import ${NAVIGATION_BINDING} `)) return undefined;
+      // Imports are hoisted; after the code, this one moves no source position.
+      return {
+        code: `${code}\nimport ${NAVIGATION_BINDING} from ${JSON.stringify(VIRTUAL_NAVIGATION_ID)};\n`,
+        map: null,
+      };
     },
   };
 }

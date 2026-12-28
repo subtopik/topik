@@ -170,6 +170,7 @@ describe("Astro production Asset delivery", () => {
           for (const invalid of [
             url.slice("/docs".length),
             url.replace("/docs/", "/docs-other/"),
+            `${url}/`,
           ]) {
             expect((await runtime.fetch(new Request(`http://example.test${invalid}`))).status).toBe(
               404,
@@ -205,6 +206,73 @@ describe("Astro production Asset delivery", () => {
       expect(url).toMatch(/^\/d%C3%B6cs\/blobs\//u);
     }
   }, 15_000);
+
+  test.each([
+    ["always", "/"],
+    ["always", "/docs"],
+    ["never", "/docs"],
+  ] as const)(
+    "a real server build serves emitted asset URLs with trailingSlash=%s and base=%s",
+    async (trailingSlash, base) => {
+      const root = await createFixture({ server: true, base, trailingSlash });
+      roots.push(root);
+      await buildFixture(root);
+      const server = (await import(
+        `${pathToFileURL(join(root, "dist/server/entry.mjs")).href}?slash`
+      )) as { fetch: (request: Request) => Promise<Response> };
+      const send = (path: string, init?: RequestInit) =>
+        server.fetch(new Request(`http://example.test${path}`, init));
+      const prefix = base === "/" ? "/" : `${base}/`;
+      const html = await (await send(trailingSlash === "always" ? prefix : base)).text();
+      const urls = new Set(
+        [...html.matchAll(/href="([^"]*\/blobs\/[^"]*)"/gu)].map((match) => match[1]),
+      );
+      expect(urls.size).toBe(2);
+      for (const url of urls) {
+        expect(url.slice(prefix.length)).toMatch(/^blobs\/[0-9a-f]{64}$/u);
+        const bytes = await readFile(join(root, "dist/client", url.slice(prefix.length)));
+
+        // Astro redirects to its preferred form before any middleware runs.
+        const [served, redirected] =
+          trailingSlash === "always" ? [`${url}/`, url] : [url, `${url}/`];
+        for (const [method, status] of [
+          ["GET", 301],
+          ["HEAD", 308],
+        ] as const) {
+          const redirect = await send(`${redirected}?v=1`, { method });
+          expect(redirect.status).toBe(status);
+          expect(redirect.headers.get("location")).toBe(`${served}?v=1`);
+        }
+
+        const get = await send(`${served}?v=1`);
+        expect(get.status).toBe(200);
+        expect(Buffer.from(await get.arrayBuffer())).toEqual(bytes);
+        const head = await send(served, { method: "HEAD" });
+        expect(head.status).toBe(200);
+        expect((await head.arrayBuffer()).byteLength).toBe(0);
+        for (const response of [get, head]) {
+          expect(response.headers.get("content-length")).toBe(String(bytes.byteLength));
+          expect(response.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+          expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+        }
+        const ranged = await send(served, { headers: { range: "bytes=0-3" } });
+        expect(ranged.status).toBe(206);
+        expect(Buffer.from(await ranged.arrayBuffer())).toEqual(bytes.subarray(0, 4));
+      }
+
+      const slash = trailingSlash === "always" ? "/" : "";
+      const [url] = urls;
+      for (const path of [
+        `${prefix}blobs/${"a".repeat(64)}${slash}`,
+        `${url}/x${slash}`,
+        `/other${url}${slash}`,
+      ])
+        expect((await send(path)).status, path).toBe(404);
+      // A leading `//` must not become a redirect to another host.
+      expect((await send(`//example.org${url}`)).headers.get("location")).toBeNull();
+    },
+    15_000,
+  );
 
   test("a replacement build removes payloads that are no longer compiler-referenced", async () => {
     const root = await createFixture();
@@ -389,6 +457,7 @@ async function createFixture(
     opaqueDownload?: boolean;
     server?: boolean;
     base?: string;
+    trailingSlash?: "always" | "never" | "ignore";
     /** The loader name of a second wiki. */
     secondWiki?: string;
     /** Register the second wiki in an integration of its own, next to one from another package copy. */
@@ -489,9 +558,10 @@ async function createFixture(
     `import { defineCollection } from "astro:content";\nimport { guidesLoader, wikiLoader } from "../topik-loaders.mjs";\nexport const collections = { guides: defineCollection({ loader: guidesLoader }), wiki: defineCollection({ loader: wikiLoader }) };\n`,
   );
   // Astro keeps the content store in its cache, by default in the shared `node_modules`.
+  // An integration after Topik has the last word on `trailingSlash`.
   await writeFile(
     join(root, "astro.config.mjs"),
-    `import { defineConfig } from "astro/config";\nimport { topik } from ${JSON.stringify(TOPIK_ASTRO_SOURCE)};\nimport { guidesLoader, ${wikiLoaders} } from "./topik-loaders.mjs";\n${options.separate === true ? 'import { topik as topikCopy } from "./package-copy/index.ts";\n' : ""}${options.server === true ? 'import testAdapter from "./test-adapter.mjs";\n' : ""}export default defineConfig({ cacheDir: "./.cache", base: ${JSON.stringify(options.base ?? "/")}, ${options.server === true ? 'output: "server", adapter: testAdapter(), ' : ""}integrations: [topik({ loaders: [guidesLoader, ${options.separate === true ? "] }), topikCopy({ loaders: [copyLoader] }), topik({ loaders: [wikiLoader] }), topik({ loaders: [wikiLoader, secondLoader" : wikiLoaders}] })] });\n`,
+    `import { defineConfig } from "astro/config";\nimport { topik } from ${JSON.stringify(TOPIK_ASTRO_SOURCE)};\nimport { guidesLoader, ${wikiLoaders} } from "./topik-loaders.mjs";\n${options.separate === true ? 'import { topik as topikCopy } from "./package-copy/index.ts";\n' : ""}${options.server === true ? 'import testAdapter from "./test-adapter.mjs";\n' : ""}export default defineConfig({ cacheDir: "./.cache", base: ${JSON.stringify(options.base ?? "/")}, trailingSlash: ${JSON.stringify(options.trailingSlash === "always" ? "never" : "always")}, ${options.server === true ? 'output: "server", adapter: testAdapter(), ' : ""}integrations: [topik({ loaders: [guidesLoader, ${options.separate === true ? "] }), topikCopy({ loaders: [copyLoader] }), topik({ loaders: [wikiLoader] }), topik({ loaders: [wikiLoader, secondLoader" : wikiLoaders}] }), { name: "late", hooks: { "astro:config:setup": ({ updateConfig }) => { updateConfig({ trailingSlash: ${JSON.stringify(options.trailingSlash ?? "ignore")} }); } } }] });\n`,
   );
   if (options.server === true) {
     await writeFile(

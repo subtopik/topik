@@ -64,6 +64,52 @@ describe("Astro development Asset delivery", () => {
     await expectAssetResponse(server, path, PNG_BYTES, "image/png");
   }, 20_000);
 
+  test.each([
+    ["always", "/"],
+    ["always", "/docs"],
+    ["never", "/docs"],
+  ] as const)(
+    "serves emitted asset URLs with trailingSlash=%s and base=%s",
+    async (trailingSlash, base) => {
+      const root = await createFixture(base, trailingSlash);
+      const prefix = base === "/" ? "/" : `${base}/`;
+      const pagePath = trailingSlash === "always" ? prefix : base;
+      const server = await startDevelopmentServer(root, { pathname: pagePath });
+      const path = `${prefix}blobs/${digest(PNG_BYTES)}`;
+      const page = await requestDevelopmentServer(server.port, pagePath, "GET");
+      expect(page.body.toString()).toContain(`href="${path}"`);
+      await expectAssetResponse(server, path, PNG_BYTES, "image/png");
+      await expectAssetResponse(server, `${path}?cache=off`, PNG_BYTES, "image/png");
+      const ranged = await requestDevelopmentServer(server.port, path, "GET", {
+        headers: { range: "bytes=0-3" },
+      });
+      expect(ranged.status).toBe(206);
+      expect(ranged.body).toEqual(PNG_BYTES.subarray(0, 4));
+
+      // Only the emitted spelling is an asset, and Astro still judges every other path.
+      await expectAssetNotServed(server, `${path}/`, PNG_BYTES);
+      const unknown = `${prefix}blobs/${"a".repeat(64)}`;
+      await expectAssetNotServed(server, unknown, PNG_BYTES);
+      if (trailingSlash === "always") {
+        const mismatch = await requestDevelopmentServer(server.port, unknown, "GET");
+        expect(mismatch.body.toString()).toContain("trailingSlash");
+      }
+      if (base !== "/") await expectAssetNotServed(server, path.slice(base.length), PNG_BYTES);
+
+      // The checks of Vite (host) and Astro (fetch metadata) come before the asset.
+      const foreign: Record<string, string>[] = [
+        { host: "attacker.example" },
+        { "sec-fetch-site": "cross-site", "sec-fetch-mode": "no-cors" },
+      ];
+      for (const headers of foreign) {
+        const blocked = await requestDevelopmentServer(server.port, path, "GET", { headers });
+        expect(blocked.status).toBe(403);
+        expect(blocked.body).not.toEqual(PNG_BYTES);
+      }
+    },
+    20_000,
+  );
+
   test("bounds stalled and aborted development exchanges", async () => {
     const server = createHttpServer((req, res) => {
       if (req.url === "/stalled") return;
@@ -77,9 +123,9 @@ describe("Astro development Asset delivery", () => {
     const port = typeof address === "object" && address !== null ? address.port : 0;
 
     try {
-      await expect(requestDevelopmentServer(port, "/stalled", "GET", 50)).rejects.toThrow(
-        /timed out/u,
-      );
+      await expect(
+        requestDevelopmentServer(port, "/stalled", "GET", { timeoutMilliseconds: 50 }),
+      ).rejects.toThrow(/timed out/u);
       await expect(requestDevelopmentServer(port, "/aborted", "GET")).rejects.toThrow(/response/u);
     } finally {
       server.closeAllConnections();
@@ -358,7 +404,10 @@ describe("Astro development Asset delivery", () => {
   }, 30_000);
 });
 
-async function createFixture(base = "/"): Promise<string> {
+async function createFixture(
+  base = "/",
+  trailingSlash: "always" | "never" | "ignore" = "ignore",
+): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), "topik-astro-development-"));
   roots.add(root);
   await symlink(WORKSPACE_NODE_MODULES, join(root, "node_modules"), "dir");
@@ -378,9 +427,10 @@ async function createFixture(base = "/"): Promise<string> {
     `import { createProjectAssetNameGenerator } from "@topik/core";\nimport { topikGuidesLoader, topikWikiLoader } from ${JSON.stringify(TOPIK_ASTRO_SOURCE)};\nexport const guidesLoader = topikGuidesLoader({ dir: new URL("./content/guides", import.meta.url).pathname, name: "development-guides", assets: { generateName: createProjectAssetNameGenerator({ projectRoot: new URL("./content", import.meta.url).pathname, projectNamespace: "astro-project" }) } });\nexport const wikiLoader = topikWikiLoader({ dir: new URL("./content/wiki", import.meta.url).pathname, name: "development-wiki" });\n`,
   );
   await updateContentConfig(root, 0);
+  // An integration after Topik has the last word on `trailingSlash`.
   await writeFile(
     join(root, "astro.config.mjs"),
-    `import { defineConfig } from "astro/config";\nimport { topik } from ${JSON.stringify(TOPIK_ASTRO_SOURCE)};\nimport { guidesLoader, wikiLoader } from "./topik-loaders.mjs";\nexport default defineConfig({ base: ${JSON.stringify(base)}, vite: { server: { strictPort: true } }, integrations: [topik({ loaders: [guidesLoader, wikiLoader] })] });\n`,
+    `import { defineConfig } from "astro/config";\nimport { topik } from ${JSON.stringify(TOPIK_ASTRO_SOURCE)};\nimport { guidesLoader, wikiLoader } from "./topik-loaders.mjs";\nexport default defineConfig({ cacheDir: "./.cache", base: ${JSON.stringify(base)}, trailingSlash: ${JSON.stringify(trailingSlash === "always" ? "never" : "ignore")}, vite: { server: { strictPort: true } }, integrations: [topik({ loaders: [guidesLoader, wikiLoader] }), { name: "late", hooks: { "astro:config:setup": ({ updateConfig }) => { updateConfig({ trailingSlash: ${JSON.stringify(trailingSlash)} }); } } }] });\n`,
   );
   await writeFile(
     join(root, "src/pages/index.astro"),
@@ -572,7 +622,10 @@ async function requestDevelopmentServer(
   port: number,
   path: string,
   method: string,
-  timeoutMilliseconds = HTTP_EXCHANGE_TIMEOUT_MS,
+  {
+    headers = {},
+    timeoutMilliseconds = HTTP_EXCHANGE_TIMEOUT_MS,
+  }: { headers?: Record<string, string>; timeoutMilliseconds?: number } = {},
 ): Promise<DevelopmentResponse> {
   return new Promise((resolve, reject) => {
     let activeResponse: IncomingMessage | undefined;
@@ -586,7 +639,7 @@ async function requestDevelopmentServer(
       if (error !== undefined) reject(error);
       else resolve(response!);
     };
-    const req = request({ hostname: "127.0.0.1", method, path, port }, (res) => {
+    const req = request({ headers, hostname: "127.0.0.1", method, path, port }, (res) => {
       activeResponse = res;
       const chunks: Buffer[] = [];
       res.on("data", (chunk: Buffer) => {
@@ -642,12 +695,9 @@ async function waitForStatusUntil(
   while (Date.now() < deadline) {
     assertDevelopmentProcessRunning(server);
     try {
-      const response = await requestDevelopmentServer(
-        server.port,
-        path,
-        "GET",
-        Math.min(HTTP_EXCHANGE_TIMEOUT_MS, Math.max(1, deadline - Date.now())),
-      );
+      const response = await requestDevelopmentServer(server.port, path, "GET", {
+        timeoutMilliseconds: Math.min(HTTP_EXCHANGE_TIMEOUT_MS, Math.max(1, deadline - Date.now())),
+      });
       if (response.status === expectedStatus) return;
       observation = `HTTP ${response.status}: ${response.body.toString("utf8").slice(0, 200)}`;
     } catch (error) {

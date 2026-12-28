@@ -1,5 +1,15 @@
 import { lstatSync, renameSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
@@ -173,3 +183,95 @@ describe.each(["linux", "darwin"] as const)("output publication (%s)", (platform
     expect(await readdir(root)).toEqual([]);
   });
 });
+
+// Modes do not restrict root, and only Linux publishes through anchored descriptors.
+describe.runIf(process.platform === "linux" && process.getuid?.() !== 0)(
+  "output publication below restricted directories",
+  () => {
+    const files = [{ path: "data/owned-1", bytes: "first" }];
+    let root: string;
+    let ancestor: string;
+    let parent: string;
+    let target: string;
+
+    beforeEach(async () => {
+      root = await mkdtemp(join(tmpdir(), "topik-output-publication-"));
+      ancestor = join(root, "ancestor");
+      parent = join(ancestor, "parent");
+      target = join(parent, "out");
+      await mkdir(parent, { recursive: true });
+    });
+
+    afterEach(async () => {
+      await chmod(ancestor, 0o755);
+      await chmod(parent, 0o755);
+      await chmod(target, 0o755).catch(() => undefined);
+      await rm(root, { recursive: true, force: true });
+    });
+
+    test("publishes, replaces and removes when no parent directory is readable", async () => {
+      await chmod(parent, 0o311);
+      await chmod(ancestor, 0o111);
+      await publishOutputDirectory(target, files, options);
+      await expect(
+        publishOutputDirectory(target, [{ path: "data/owned-2", bytes: "second" }], options),
+      ).resolves.toEqual({ priorRetained: false });
+      expect(await readdir(join(target, "data"))).toEqual(["owned-2"]);
+
+      // Missing directories are created below them with the published mode.
+      await publishOutputDirectory(join(parent, "new", "deep", "out"), files, options);
+      for (const created of [join(parent, "new"), join(parent, "new", "deep")]) {
+        expect((await stat(created)).mode & 0o777).toBe(0o755);
+      }
+
+      await removeOutputDirectory(target, options);
+      expect((await stat(parent)).mode & 0o777).toBe(0o311);
+      await chmod(parent, 0o755);
+      expect(await readdir(parent)).toEqual(["new"]);
+    });
+
+    test("refuses a link or file on the path below an unreadable directory", async () => {
+      const outside = join(root, "outside");
+      await mkdir(outside);
+      await symlink(outside, join(parent, "link"), "dir");
+      await writeFile(join(parent, "file"), "keep");
+      await chmod(parent, 0o311);
+      await chmod(ancestor, 0o111);
+      for (const name of ["link", "file"]) {
+        for (const path of [join(parent, name, "out"), join(parent, name, "deep", "out")]) {
+          await expect(publishOutputDirectory(path, files, options)).rejects.toMatchObject({
+            reason: "ancestor-collision",
+          });
+          await expect(removeOutputDirectory(path, options)).rejects.toMatchObject({
+            reason: "ancestor-collision",
+          });
+        }
+      }
+      await expect(
+        publishOutputDirectory(join(parent, "link"), files, options),
+      ).rejects.toMatchObject({ reason: "target-collision" });
+      expect(await readdir(outside)).toEqual([]);
+    });
+
+    test("does not report a permission failure as a link collision", async () => {
+      await mkdir(target);
+      await chmod(target, 0o311);
+      const failure = await publishOutputDirectory(target, files, options).catch(
+        (error: unknown) => error,
+      );
+      expect(failure).toBeInstanceOf(OutputPublicationError);
+      expect(failure).toMatchObject({
+        message: "output directory could not be opened safely",
+        reason: undefined,
+      });
+
+      await chmod(ancestor, 0o600);
+      await expect(publishOutputDirectory(target, files, options)).rejects.toMatchObject({
+        reason: "ancestor-unsafe",
+      });
+      await expect(removeOutputDirectory(target, options)).rejects.toMatchObject({
+        reason: "ancestor-unsafe",
+      });
+    });
+  },
+);

@@ -5,7 +5,7 @@ import { PublicCompileError, type PublicCompileErrorId } from "./public-errors";
 
 // Linux O_PATH (asm-generic/fcntl.h); Node does not expose this flag. Directory
 // descriptors need search permission only, including ancestors above the source root.
-const LINUX_O_PATH = 0o10000000;
+export const LINUX_O_PATH = 0o10000000;
 
 const SAFE_READ_FLAGS =
   constants.O_RDONLY |

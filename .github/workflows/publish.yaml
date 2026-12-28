@@ -18,14 +18,13 @@ jobs:
     permissions:
       contents: read
 
-  publish:
+  # Everything that installs dependencies or runs their code happens here, without credentials.
+  pack:
     needs: ci
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    environment: npm
     permissions:
       contents: read
-      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -41,12 +40,56 @@ jobs:
         with:
           node-version: "24"
           run-install: false
-          # A job that can mint npm credentials never restores a shared cache.
+          # What is published is never built from a shared cache.
           cache: false
 
       - run: vp install --frozen-lockfile
 
       - run: vp run -r build
 
+      - name: Pack packages
+        run: node tools/publish-alpha.mjs pack "$RUNNER_TEMP/packed"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packed-packages
+          path: ${{ runner.temp }}/packed
+          if-no-files-found: error
+          retention-days: 7
+          # A re-run of all jobs packs again.
+          overwrite: true
+
+  # Can mint npm credentials, so it installs no dependencies, builds nothing and restores no cache.
+  # The script checks the tarballs before it publishes any, since the job above ran foreign code.
+  # If it fails halfway, re-run all jobs: packing leaves out the versions that are already published.
+  publish:
+    needs: pack
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      # Checked again in the job that holds the credentials.
+      - name: Require a commit on main
+        run: git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          # Comes with npm 11.13.0, which publishes, so nothing is downloaded from the registry.
+          node-version: "24.17.0"
+          package-manager-cache: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packed-packages
+          path: ${{ runner.temp }}/packed
+
       - name: Publish packages
-        run: node tools/publish-alpha.mjs
+        run: node tools/publish-alpha.mjs publish "$RUNNER_TEMP/packed"

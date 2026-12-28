@@ -5,13 +5,15 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
+  renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { describe, expect, test, vi } from "vite-plus/test";
-import { publicPackages, publishAlpha } from "./publish-alpha.mjs";
+import { packAlpha, publicPackages, publishAlpha } from "./publish-alpha.mjs";
 
 const root = join(import.meta.dirname, "..");
 const changeset = join(root, "node_modules", ".bin", "changeset");
@@ -81,13 +83,17 @@ describe("alpha publication retries", () => {
     const temporary = mkdtempSync(join(tmpdir(), "topik-alpha-publish-"));
     const plannedNames = publicPackages.slice(1);
     const plan = createPlan(plannedNames);
-    const calls = [];
+    const packCalls = [];
+    const publishCalls = [];
     try {
-      publishAlpha({
-        cwd: createPublishWorkspace(temporary),
+      const cwd = createPublishWorkspace(temporary);
+      const packDirectory = join(temporary, "packed");
+      packAlpha({
+        cwd,
+        packDirectory,
         temporaryDirectory: temporary,
         run(command, args) {
-          calls.push([command, ...args]);
+          packCalls.push([command, ...args]);
           if (args[2] === "publish-plan") {
             writeFileSync(option(args, "--output"), JSON.stringify(plan));
           } else if (args[2] === "pack") {
@@ -95,14 +101,24 @@ describe("alpha publication retries", () => {
           }
         },
       });
-
-      const changesetCalls = calls.filter(([command]) => command === "vp");
-      const publishCalls = calls.filter(([command]) => command === "npx");
-      expect(changesetCalls.map((call) => call.slice(0, 4))).toEqual([
+      expect(packCalls.map((call) => call.slice(0, 4))).toEqual([
         ["vp", "exec", "changeset", "publish-plan"],
         ["vp", "exec", "changeset", "pack"],
       ]);
-      expect(calls.some(([command]) => command === "pnpm")).toBe(false);
+      expect(log).not.toHaveBeenCalled();
+
+      // Another job publishes, where the directory has another path.
+      const downloaded = join(temporary, "downloaded");
+      renameSync(packDirectory, downloaded);
+      publishAlpha({
+        cwd,
+        packDirectory: downloaded,
+        run: (command, args) => publishCalls.push([command, ...args]),
+      });
+      // The publishing job has no installed dependencies, so only npm may run there.
+      expect(publishCalls.every((call) => call.slice(0, 2).join(" ") === "npm publish")).toBe(true);
+      expect(publishCalls.every((call) => call[2].startsWith(downloaded))).toBe(true);
+      expect(publishCalls.every((call) => call.includes("--ignore-scripts"))).toBe(true);
       expect(plan.plan.flat().every((release) => release.tag === "latest")).toBe(true);
       expect(publishCalls).toHaveLength(plannedNames.length);
       expect(publishCalls.every((call) => call.slice(-2).join(" ") === "--tag alpha")).toBe(true);
@@ -117,15 +133,81 @@ describe("alpha publication retries", () => {
     }
   });
 
+  test.each([
+    ["another version", (release) => (release.version = "9.9.9-alpha.9"), /Unexpected/u],
+    ["an unknown package", (release) => (release.name = "@topik/astro"), /Unexpected/u],
+    ["a tarball elsewhere", (release) => (release.tarball.path = "../x.tgz"), /invalid tarball/u],
+    ["a missing tarball", (release) => (release.tarball.path = "x.tgz"), /invalid tarball/u],
+    // npm runs the scripts of a directory, but not those of a tarball.
+    ["a directory", (release) => (release.tarball.path = "directory.tgz"), /invalid tarball/u],
+    ["a link", (release) => (release.tarball.path = "link.tgz"), /invalid tarball/u],
+    ...[
+      { name: "another version", files: { "package/package.json": { version: "9.9.9-alpha.9" } } },
+      { name: "another name", files: { "package/package.json": { name: "@topik/other" } } },
+      {
+        name: "another registry",
+        files: { "package/package.json": { publishConfig: { registry: "https://x" } } },
+      },
+      {
+        name: "a second manifest",
+        files: { "package/package.json": {}, "other/package.json": {} },
+      },
+      {
+        name: "another spelling of the manifest path",
+        files: { "package/package.json": {}, "package/./package.json": {} },
+      },
+      { name: "another dist-tag", files: { "package/package.json": { tag: "latest" } } },
+      { name: "a private manifest", files: { "package/package.json": { private: true } } },
+      { name: "no manifest", files: { "package/index.js": {} } },
+    ].map(({ name, files }) => [
+      `a tarball with ${name}`,
+      (release, packDirectory) => {
+        writeTarball(join(packDirectory, "changed.tgz"), release, files);
+        release.tarball.path = "changed.tgz";
+      },
+      /does not contain/u,
+    ]),
+  ])("publishes nothing when the packed plan names %s", (_name, change, message) => {
+    const temporary = mkdtempSync(join(tmpdir(), "topik-packed-plan-"));
+    try {
+      const packDirectory = join(temporary, "packed");
+      writePackedPlan(packDirectory, createPlan(publicPackages));
+      const planPath = join(packDirectory, "publish-plan.json");
+      const plan = JSON.parse(readFileSync(planPath, "utf8"));
+      mkdirSync(join(packDirectory, "directory.tgz"));
+      symlinkSync(join(packDirectory, "directory.tgz"), join(packDirectory, "link.tgz"));
+      change(plan.plan[0].at(-1), packDirectory);
+      writeFileSync(planPath, JSON.stringify(plan));
+      writeFileSync(join(temporary, "x.tgz"), "not published");
+      const calls = [];
+      expect(() =>
+        publishAlpha({
+          cwd: createPublishWorkspace(temporary),
+          packDirectory,
+          run: (...args) => calls.push(args),
+        }),
+      ).toThrow(message);
+      expect(calls).toEqual([]);
+    } finally {
+      rmSync(temporary, { recursive: true, force: true });
+    }
+  });
+
   test("refuses unapplied changesets before contacting the registry or publishing", () => {
     const temporary = mkdtempSync(join(tmpdir(), "topik-unversioned-publish-"));
     try {
       const cwd = createPublishWorkspace(temporary);
       writeFileSync(join(cwd, ".changeset", "pending.md"), '---\n"@topik/content": minor\n---\n');
       const calls = [];
-      expect(() =>
-        publishAlpha({ cwd, temporaryDirectory: temporary, run: (...args) => calls.push(args) }),
-      ).toThrow(/unapplied changesets/);
+      for (const action of [packAlpha, publishAlpha])
+        expect(() =>
+          action({
+            cwd,
+            packDirectory: join(temporary, "packed"),
+            temporaryDirectory: temporary,
+            run: (...args) => calls.push(args),
+          }),
+        ).toThrow(/unapplied changesets/);
       expect(calls).toEqual([]);
     } finally {
       rmSync(temporary, { recursive: true, force: true });
@@ -136,26 +218,25 @@ describe("alpha publication retries", () => {
     [{ type: "tag", name: "v0.0.0-alpha.0" }, false],
     [{ type: "branch", name: "feature" }, false],
     [{ type: "branch", name: "main" }, true],
-  ])("checks the release ref %j before publishing", (ref, accepted) => {
+  ])("checks the release ref %j before packing and publishing", (ref, accepted) => {
     const temporary = mkdtempSync(join(tmpdir(), "topik-release-ref-"));
     try {
       const cwd = createPublishWorkspace(temporary);
       const calls = [];
-      const publish = () =>
-        publishAlpha({
+      const run = (action) => () =>
+        action({
           cwd,
+          packDirectory: join(temporary, "packed"),
           temporaryDirectory: temporary,
           ref,
           run: (...args) => calls.push(args),
         });
-      if (accepted) {
-        // The fake run writes no plan; getting past the ref check is what matters here.
-        expect(publish).toThrow(/ENOENT|no such file/u);
-        expect(calls.length).toBeGreaterThan(0);
-      } else {
-        expect(publish).toThrow(/Publish from the tag v/u);
-        expect(calls).toEqual([]);
-      }
+      // The fake run writes no plan; getting past the ref check is what matters here.
+      const message = accepted ? /ENOENT|no such file/u : /Publish from the tag v/u;
+      expect(run(publishAlpha)).toThrow(message);
+      expect(calls).toEqual([]);
+      expect(run(packAlpha)).toThrow(message);
+      expect(calls.length > 0).toBe(accepted);
     } finally {
       rmSync(temporary, { recursive: true, force: true });
     }
@@ -170,8 +251,9 @@ describe("alpha publication retries", () => {
       ).version;
       const calls = [];
       expect(() =>
-        publishAlpha({
+        packAlpha({
           cwd,
+          packDirectory: join(temporary, "packed"),
           temporaryDirectory: temporary,
           ref: { type: "tag", name: `v${version}` },
           run: (...args) => calls.push(args),
@@ -204,8 +286,10 @@ describe("alpha publication retries", () => {
         "Exercise release versioning.",
       );
       const calls = [];
-      publishAlpha({
+      const packDirectory = join(temporary, "packed");
+      packAlpha({
         cwd,
+        packDirectory,
         temporaryDirectory: temporary,
         run(command, args) {
           calls.push(command);
@@ -216,6 +300,7 @@ describe("alpha publication retries", () => {
           }
         },
       });
+      publishAlpha({ cwd, packDirectory, run: (command) => calls.push(command) });
       expect(calls).toEqual(["vp", "vp"]);
     } finally {
       rmSync(temporary, { recursive: true, force: true });
@@ -247,8 +332,10 @@ describe("alpha publication retries", () => {
       ).toEqual([]);
 
       const calls = [];
-      publishAlpha({
+      const packDirectory = join(temporary, "packed");
+      packAlpha({
         cwd,
+        packDirectory,
         temporaryDirectory: temporary,
         run(command, args) {
           calls.push(command);
@@ -259,6 +346,7 @@ describe("alpha publication retries", () => {
           }
         },
       });
+      publishAlpha({ cwd, packDirectory, run: (command) => calls.push(command) });
       expect(calls).toEqual(["vp", "vp"]);
     } finally {
       rmSync(temporary, { recursive: true, force: true });
@@ -336,9 +424,25 @@ function writePackedPlan(packDirectory, plan) {
   for (const release of packedPlan.plan.flat()) {
     const filename = `${release.name.slice(1).replace("/", "-")}-${release.version}.tgz`;
     release.tarball = { path: `packages/${filename}`, integrity: "sha256-test" };
-    writeFileSync(join(packDirectory, release.tarball.path), "not published");
+    writeTarball(join(packDirectory, release.tarball.path), release, {
+      "package/package.json": {},
+    });
   }
   writeFileSync(join(packDirectory, "publish-plan.json"), JSON.stringify(packedPlan));
+}
+
+/** A tarball of JSON files, each with the release's name and version unless it sets others. */
+function writeTarball(path, { name, version }, files) {
+  const directory = mkdtempSync(join(tmpdir(), "topik-tarball-"));
+  try {
+    for (const [file, content] of Object.entries(files)) {
+      mkdirSync(join(directory, dirname(file)), { recursive: true });
+      writeFileSync(join(directory, file), JSON.stringify({ name, version, ...content }));
+    }
+    execFileSync("tar", ["-czf", path, "-C", directory, ...Object.keys(files)]);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 }
 
 function readFilePlan(path) {

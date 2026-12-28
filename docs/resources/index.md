@@ -267,6 +267,11 @@ reports each failing file, resource, and JSON pointer.
 
 - When walking a directory it skips `node_modules` and dot-directories, unless
   one is the path you pass.
+- It does not follow symbolic links in a directory. It names each one it skips
+  on stderr, which does not fail the run.
+- It exits with status 1 when it finds no resources to validate, so a check that
+  points at the wrong directory does not pass. This includes the output of a
+  project with `sources: []`.
 - Given a compilation output directory, it validates the envelopes under
   `resources/` and skips the `materialization.json` and `semantic.json`
   inventories.
@@ -304,9 +309,9 @@ JSON pointer, and make the command exit with status 1.
 ### JSON report
 
 `--json` prints one JSON document on stdout in place of the human-readable
-report. The exit status is the same in both modes: 0 when everything is valid,
-1 otherwise, with a one-line summary on stderr. The document has this shape
-(version 1):
+report. The exit status is the same in both modes: 0 when there are resources
+and everything is valid, 1 otherwise, with a one-line summary on stderr. The
+document has this shape (version 1):
 
 ```json
 {
@@ -323,20 +328,22 @@ report. The exit status is the same in both modes: 0 when everything is valid,
       "pointer": "/spec/authors/0",
       "message": "must reference a Person in the resource set; Person/alice is missing"
     }
-  ]
+  ],
+  "skippedSymlinks": []
 }
 ```
 
 `resources` counts the resources that were loaded and validated, and `checks`
-lists the checks that ran. Every diagnostic has all six fields:
+lists the checks that ran. `skippedSymlinks` lists the symbolic links that were
+not followed; they do not affect `valid`. Every diagnostic has all six fields:
 
 - `check` is `schema`, `graph` or `content`, or `read` for a file or target
-  that could not be read or parsed. For `read`, `resource` and `pointer` are
-  `null`, and `file` is `null` when the target itself failed.
+  that could not be read or parsed, or a target without resources. For `read`,
+  `resource` and `pointer` are `null`, and `file` is `null` when the target
+  itself failed.
 - `id` is a stable identifier such as `resource-invalid`, `resource-duplicate`,
-  `reference-unresolved`, `membership-inconsistent`, `content-invalid` or
-  `resource-json-invalid`, or
-  `null` when there is none.
+  `reference-unresolved`, `membership-inconsistent`, `content-invalid`,
+  `resource-json-invalid` or `resource-none-found`, or `null` when there is none.
 - `file`, `resource`, `pointer` and `message` are reduced to the same safe
   labels as the human-readable report.
 

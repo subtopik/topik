@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
@@ -150,6 +150,7 @@ describe("validate command opt-in checks", () => {
           message: "must be string",
         },
       ],
+      skippedSymlinks: [],
     });
   });
 
@@ -169,6 +170,7 @@ describe("validate command opt-in checks", () => {
       resources: 1,
       checks: ["schema"],
       diagnostics: [],
+      skippedSymlinks: [],
     });
 
     log.mockClear();
@@ -190,6 +192,7 @@ describe("validate command opt-in checks", () => {
           message: "Resource input could not be accessed.",
         },
       ],
+      skippedSymlinks: [],
     });
   });
 });
@@ -410,6 +413,92 @@ describe("validate command", () => {
       "broken.jsonl: JSONL resource input could not be parsed.",
       "1 resource file(s) could not be read or parsed; 0 resources were validated",
     ]);
+  });
+
+  test("fails when there is nothing to validate", async () => {
+    await writeFile(join(dir, "notes.md"), "# Notes\n");
+    await writeFile(join(dir, "empty.jsonl"), "\n");
+
+    for (const path of [dir, join(dir, "empty.jsonl")]) {
+      const failure = await captureFailure(() => (validate as ValidateCommand).handler?.({ path }));
+      expect(failure).toMatchObject({ id: "resource-none-found" });
+      expect(formatPublicCliError(failure)).toBe("No resources were found to validate.");
+    }
+
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    await expect(
+      (validate as ValidateCommand).handler?.({ path: dir, json: true }),
+    ).rejects.toMatchObject({ id: "resource-none-found" });
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(log.mock.calls[0]?.[0]))).toEqual({
+      version: 1,
+      valid: false,
+      resources: 0,
+      checks: ["schema"],
+      diagnostics: [
+        {
+          check: "read",
+          id: "resource-none-found",
+          file: null,
+          resource: null,
+          pointer: null,
+          message: "No resources were found to validate.",
+        },
+      ],
+      skippedSymlinks: [],
+    });
+  });
+
+  test("reports skipped symbolic links without following them", async () => {
+    const outside = join(dir, "outside");
+    const target = join(dir, "target");
+    await mkdir(outside);
+    await mkdir(join(target, "Wiki"), { recursive: true });
+    await writeFile(join(outside, "broken.json"), "{");
+    await symlink(join(outside, "broken.json"), join(target, "Wiki", "docs.json"));
+    await symlink(
+      outside,
+      join(target, "Guide"),
+      process.platform === "win32" ? "junction" : "dir",
+    );
+    // Real directories with these names are skipped too, so their links are not reported.
+    await symlink(outside, join(target, "node_modules"), "junction");
+    await symlink(outside, join(target, ".cache"), "junction");
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    await expect((validate as ValidateCommand).handler?.({ path: target })).rejects.toMatchObject({
+      id: "resource-none-found",
+    });
+    expect(error.mock.calls).toEqual([
+      ["Guide: Symbolic link skipped."],
+      ["Wiki/docs.json: Symbolic link skipped."],
+    ]);
+
+    // Beside a valid resource, a skipped link is reported but does not fail the run.
+    error.mockClear();
+    await writeFile(
+      join(target, "wiki.json"),
+      JSON.stringify({ apiVersion: "v1", type: "Wiki", name: "docs", spec: { title: "Docs" } }),
+    );
+    await expect(
+      (validate as ValidateCommand).handler?.({ path: target }),
+    ).resolves.toBeUndefined();
+    expect(error).toHaveBeenCalledTimes(2);
+    expect(log).toHaveBeenCalledWith("Validated 1 resources");
+
+    log.mockClear();
+    error.mockClear();
+    await expect(
+      (validate as ValidateCommand).handler?.({ path: target, json: true }),
+    ).resolves.toBeUndefined();
+    expect(error).not.toHaveBeenCalled();
+    expect(JSON.parse(String(log.mock.calls[0]?.[0]))).toMatchObject({
+      valid: true,
+      resources: 1,
+      diagnostics: [],
+      skippedSymlinks: ["Guide", "Wiki/docs.json"],
+    });
   });
 
   test.each(["json", "jsonl", "yaml"])("accepts a UTF-8 byte order mark in .%s", async (ext) => {

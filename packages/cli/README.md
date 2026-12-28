@@ -190,7 +190,8 @@ single error diagnostic that carries the failure's `id` (such as
 ## Validate resources
 
 `topik validate <path>` checks each resource in a file, a directory, or a compile
-output directory against its schema. Three flags extend it:
+output directory against its schema. It fails when it finds no resources, and
+names the symbolic links it skips. Three flags extend it:
 
 - `--graph` also checks the resources as one complete set: every `type/name` is
   unique and every by-name reference resolves.

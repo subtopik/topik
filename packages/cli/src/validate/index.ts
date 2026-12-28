@@ -6,8 +6,10 @@ import { validateResourceContent, validateResourceGraph, validateResources } fro
 import { isScalar, parseAllDocuments } from "yaml";
 import { PublicCliError } from "../errors";
 import {
+  formatSkippedSymlink,
   formatUnreadableResourceFile,
   formatValidationFailure,
+  safeFileLabel,
   toReadDiagnosticJson,
   toValidationDiagnosticJson,
   type LocatedValidationError,
@@ -114,6 +116,8 @@ export interface UnreadableResourceFile {
 export interface LoadedResourceTree {
   resources: LoadedResource[];
   unreadable: UnreadableResourceFile[];
+  /** Symbolic links found in a directory tree. They are never followed. */
+  skippedSymlinks: string[];
 }
 
 async function readDirectoryEntries(path: string): Promise<Dirent[]> {
@@ -135,24 +139,28 @@ function isCompilationOutputTree(entries: readonly Dirent[]): boolean {
   );
 }
 
-/** Collect resource files below `root`, skipping `node_modules` and dot-directories. */
+/** Collect resource files and links below `root`, skipping `node_modules` and dot-directories. */
 async function collectResourceFiles(
   root: string,
   relativeDir: string,
   entries: readonly Dirent[],
   files: string[],
+  symlinks: string[],
 ): Promise<void> {
   for (const entry of entries) {
     const relativePath = relativeDir.length === 0 ? entry.name : `${relativeDir}/${entry.name}`;
+    const isResourceName = RESOURCE_EXTENSIONS.has(extname(entry.name).toLowerCase());
+    const isSkippedDirectoryName = entry.name === "node_modules" || entry.name.startsWith(".");
     if (entry.isDirectory()) {
-      if (entry.name === "node_modules" || entry.name.startsWith(".")) continue;
+      if (isSkippedDirectoryName) continue;
       const children = await readDirectoryEntries(join(root, relativePath));
-      await collectResourceFiles(root, relativePath, children, files);
+      await collectResourceFiles(root, relativePath, children, files, symlinks);
       continue;
     }
-    if (entry.isFile() && RESOURCE_EXTENSIONS.has(extname(entry.name).toLowerCase())) {
-      files.push(relativePath);
-    }
+    if (entry.isFile() && isResourceName) files.push(relativePath);
+    // Any other link may lead to a directory of resources; only following it would tell.
+    if (entry.isSymbolicLink() && (isResourceName || !isSkippedDirectoryName))
+      symlinks.push(relativePath);
   }
 }
 
@@ -167,18 +175,24 @@ export async function loadLocatedResources(path: string): Promise<LoadedResource
   });
 
   if (info.isFile()) {
-    return { resources: await readLocatedResourceFile(path, basename(path)), unreadable: [] };
+    return {
+      resources: await readLocatedResourceFile(path, basename(path)),
+      unreadable: [],
+      skippedSymlinks: [],
+    };
   }
 
   const rootEntries = await readDirectoryEntries(path);
   const files: string[] = [];
+  const skippedSymlinks: string[] = [];
   if (isCompilationOutputTree(rootEntries)) {
     const resourceEntries = await readDirectoryEntries(join(path, "resources"));
-    await collectResourceFiles(path, "resources", resourceEntries, files);
+    await collectResourceFiles(path, "resources", resourceEntries, files, skippedSymlinks);
   } else {
-    await collectResourceFiles(path, "", rootEntries, files);
+    await collectResourceFiles(path, "", rootEntries, files, skippedSymlinks);
   }
-  files.sort((left, right) => Buffer.compare(Buffer.from(left), Buffer.from(right)));
+  files.sort(compareBytes);
+  skippedSymlinks.sort(compareBytes);
 
   const results: ({ resources: LoadedResource[] } | { unreadable: UnreadableResourceFile })[] = [];
   const pending = files.entries();
@@ -194,7 +208,12 @@ export async function loadLocatedResources(path: string): Promise<LoadedResource
   return {
     resources: results.flatMap((result) => ("resources" in result ? result.resources : [])),
     unreadable: results.flatMap((result) => ("unreadable" in result ? [result.unreadable] : [])),
+    skippedSymlinks,
   };
+}
+
+function compareBytes(left: string, right: string): number {
+  return Buffer.compare(Buffer.from(left), Buffer.from(right));
 }
 
 /** Print the `--json` report as one JSON document on stdout. */
@@ -205,6 +224,7 @@ function printReport(report: Omit<ValidationReportJson, "version" | "valid">): v
     resources: report.resources,
     checks: report.checks,
     diagnostics: report.diagnostics,
+    skippedSymlinks: report.skippedSymlinks,
   };
   console.log(JSON.stringify(result, null, 2));
 }
@@ -242,10 +262,16 @@ export const validate = command({
           resources: 0,
           checks,
           diagnostics: [toReadDiagnosticJson(undefined, error)],
+          skippedSymlinks: [],
         });
       throw error;
     }
-    const { resources: loaded, unreadable } = tree;
+    const { resources: loaded, unreadable, skippedSymlinks } = tree;
+    // A gate pointed at the wrong directory must not pass because it checked nothing.
+    const noneFound =
+      loaded.length === 0 && unreadable.length === 0
+        ? new PublicCliError("resource-none-found")
+        : undefined;
 
     const located: {
       index: number;
@@ -273,19 +299,22 @@ export const validate = command({
         resources: loaded.length,
         checks,
         diagnostics: [
+          ...(noneFound === undefined ? [] : [toReadDiagnosticJson(undefined, noneFound)]),
           ...unreadable.map(({ file, error }) => toReadDiagnosticJson(file, error)),
           ...located.map(({ check, error }) => toValidationDiagnosticJson(error, check)),
         ],
+        skippedSymlinks: skippedSymlinks.map(safeFileLabel),
       });
+      if (noneFound !== undefined) throw noneFound;
       if (errors.length > 0 || unreadable.length > 0)
         throw new PublicCliError("resource-validation-failed");
       return;
     }
 
-    if (loaded.length === 0 && unreadable.length === 0) {
-      console.log("No resource files found.");
-      return;
+    for (const file of skippedSymlinks) {
+      console.error(formatSkippedSymlink(file));
     }
+    if (noneFound !== undefined) throw noneFound;
 
     for (const { file, error } of unreadable) {
       console.error(formatUnreadableResourceFile(file, error));

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, readdirSync } from "node:fs";
+import { lstatSync, mkdtempSync, readFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -16,7 +16,9 @@ export const publicPackages = [
 
 const root = join(import.meta.dirname, "..");
 
-export function publishAlpha({
+/** Pack the packages whose version is not published yet into `packDirectory`, with their plan. */
+export function packAlpha({
+  packDirectory,
   cwd = root,
   temporaryDirectory = process.env.RUNNER_TEMP ?? tmpdir(),
   run = runCommand,
@@ -26,7 +28,6 @@ export function publishAlpha({
   if (ref !== undefined) validateReleaseRef(ref, versions);
   const releaseDirectory = mkdtempSync(join(temporaryDirectory, "topik-alpha-"));
   const planPath = join(releaseDirectory, "publish-plan.json");
-  const packDirectory = join(releaseDirectory, "packed");
 
   run("vp", ["exec", "changeset", "publish-plan", "--output", planPath], { cwd });
   const releases = validatePlan(readJson(planPath), versions);
@@ -45,16 +46,28 @@ export function publishAlpha({
   if (releaseSignature(releases) !== releaseSignature(packedReleases)) {
     throw new Error("The packed Changesets plan does not match the selected releases");
   }
+}
 
-  for (const { name, version, tarballPath } of packedReleases) {
+/**
+ * Publish what `packAlpha` packed. This runs with npm credentials in a job that installs nothing,
+ * so it must not use a dependency or the built packages. It does not trust the job that packed.
+ */
+export function publishAlpha({ packDirectory, cwd = root, run = runCommand, ref } = {}) {
+  const versions = validateWorkspace(cwd);
+  if (ref !== undefined) validateReleaseRef(ref, versions);
+  const releases = validatePlan(
+    readJson(join(packDirectory, "publish-plan.json")),
+    versions,
+    packDirectory,
+  );
+  for (const { name, version, tarballPath } of releases) {
     console.log(`Publishing ${name}@${version} with tag alpha`);
     run(
-      "npx",
+      "npm",
       [
-        "-y",
-        "npm@11.13.0",
         "publish",
         tarballPath,
+        "--ignore-scripts",
         "--provenance",
         "--access",
         "public",
@@ -160,15 +173,48 @@ function validatePlan(plan, versions, packDirectory) {
           isAbsolute(pathFromPackDirectory) ||
           pathFromPackDirectory === ".." ||
           pathFromPackDirectory.startsWith(`..${process.platform === "win32" ? "\\" : "/"}`) ||
-          !existsSync(tarballPath)
+          !tarballPath.endsWith(".tgz") ||
+          // npm would run the scripts of a directory.
+          !lstatSync(tarballPath, { throwIfNoEntry: false })?.isFile()
         ) {
           throw new Error(`Packed release ${release.name} has an invalid tarball path`);
         }
+        validateTarball(tarballPath, release);
       }
       releases.push({ name: release.name, version: release.version, tarballPath });
     }
   }
   return releases;
+}
+
+/**
+ * npm publishes the name and version inside the tarball, whatever the plan says, and follows its
+ * `publishConfig`. It takes any top directory, so a second one could hold another manifest.
+ */
+function validateTarball(tarballPath, { name, version }) {
+  const tar = (...args) =>
+    execFileSync("tar", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  const files = tar("-tzf", tarballPath).split("\n").filter(Boolean);
+  const manifestPath = "package/package.json";
+  if (
+    files.every((file) => {
+      const [top, ...path] = file.split("/");
+      return top === "package" && !path.some((part) => ["", ".", ".."].includes(part));
+    }) &&
+    files.filter((file) => file === manifestPath).length === 1
+  ) {
+    const manifest = JSON.parse(tar("-xzOf", tarballPath, manifestPath));
+    if (
+      manifest.name === name &&
+      manifest.version === version &&
+      !manifest.private &&
+      // npm prefers this to `--tag`.
+      manifest.tag === undefined &&
+      Object.keys(manifest.publishConfig ?? {}).every((key) => key === "access")
+    )
+      return;
+  }
+  throw new Error(`The tarball of ${name} does not contain ${name}@${version} alone`);
 }
 
 function releaseSignature(releases) {
@@ -184,7 +230,13 @@ function runCommand(command, args, options) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  publishAlpha({
+  const [command, directory] = process.argv.slice(2);
+  const action = { pack: packAlpha, publish: publishAlpha }[command];
+  if (action === undefined || directory === undefined) {
+    throw new Error("Usage: node tools/publish-alpha.mjs <pack|publish> <directory>");
+  }
+  action({
+    packDirectory: resolve(directory),
     ref: { type: process.env.GITHUB_REF_TYPE, name: process.env.GITHUB_REF_NAME },
   });
 }

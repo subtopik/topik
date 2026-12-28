@@ -36,6 +36,8 @@ const WORDS = [
   "&#x20;",
   "&#xb;",
   "&amp;",
+  "&#10;",
+  "\ufeff",
   " ",
 ] as const;
 const CODE = ["c", "a`b", " x ", "{% x %}"] as const;

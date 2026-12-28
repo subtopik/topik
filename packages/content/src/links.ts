@@ -5,7 +5,7 @@ import type { TopikContentConfig } from "./config.js";
 import { plainText } from "./traversal.js";
 import { indexDocument, isReference, type DocumentIndex } from "./document-index.js";
 type ValidationError = { id: string; level: "error"; message: string };
-import { isTopikGeneratedAssetName } from "./asset-reference-policy.js";
+import { hasUnsafeUrlCharacters, isTopikGeneratedAssetName } from "./asset-reference-policy.js";
 import {
   anchorIds,
   explicitId,
@@ -218,6 +218,15 @@ export function validateTopikBrowserHref(value: unknown): ValidationError[] {
 export function validateTopikNavigationHref(value: unknown): ValidationError[] {
   if (typeof value === "string" && SCHEME.exec(value)?.[1].toLowerCase() === "asset") {
     return [linkError("link-asset-navigation-unsupported")];
+  }
+  // Markdown links get this check with their asset reference check.
+  if (
+    typeof value === "string" &&
+    /^https?:/iu.test(value) &&
+    !hasControlCharacters(value) &&
+    hasUnsafeUrlCharacters(value)
+  ) {
+    return [linkError("link-url-invisible")];
   }
   return validateTopikHref(value);
 }

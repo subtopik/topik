@@ -142,7 +142,9 @@ or dropdowns with groups, the codemod keeps the first kind and reports the rest.
 | `<CodeGroup>`                                                   | `codeGroup` and `codeTab` | Each fence becomes a code tab titled by the text after its language, such as `npm`.                                                                  |
 
 Attributes can be quoted strings, literal numbers and booleans (`cols={2}`,
-`defaultOpen={false}`) or boolean shorthand (`defaultOpen`). The codemod dedents
+`defaultOpen={false}`) or boolean shorthand (`defaultOpen`). A quoted
+`defaultOpen="false"` converts to `false` with a warning, because JSX does not read
+that text as the boolean. The codemod dedents
 indented bodies, including those under multi-line opening tags, and keeps LF, CRLF
 and CR line endings. A page whose links to renamed pages are rewritten is written
 as `topik format` writes it, with LF line endings and no byte order mark.
@@ -151,6 +153,8 @@ The codemod never guesses. It keeps a file unchanged and reports a warning when
 the file contains any of these:
 
 - other components, such as `<Frame>`, `<AccordionGroup>` or `<Icon>`
+- in `.mdx` files, any other JSX, such as `<Tabs.Tab>` or a fragment (`<>`)
+- display options on a fence in a `<CodeGroup>`, such as `twoslash` or `highlight={1}`
 - dynamic attributes
 - MDX imports, exports and expressions
 - mismatched closing tags

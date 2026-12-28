@@ -12,7 +12,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 import { publishMigration, type MigrationEdit } from "./migration";
 
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -57,6 +57,15 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
+/** Fail the last step: `next.md` is already published, and its source is not yet removed. */
+async function failPublication(error: Error) {
+  const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+  vi.mocked(unlink).mockImplementation(async (path) => {
+    if (path === edits[1].path) throw error;
+    return actual.unlink(path);
+  });
+}
+
 async function expectOriginalFiles() {
   expect((await readdir(dir)).sort()).toEqual(["next.mdx", "start.md"]);
   for (const edit of edits) expect(await readFile(edit.path, "utf8")).toBe(edit.source);
@@ -69,13 +78,8 @@ test("staging failure leaves all original files intact", async () => {
 });
 
 test("failed later publication rolls back previously updated links and filenames", async () => {
-  const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
-  vi.mocked(rename).mockImplementation(async (from, to) => {
-    if (basename(String(from)) === "candidate" && String(to) === edits[1].destination)
-      throw new Error("rename failed");
-    return actual.rename(from, to);
-  });
-  await expect(publishMigration(edits)).rejects.toThrow("rename failed");
+  await failPublication(new Error("unlink failed"));
+  await expect(publishMigration(edits)).rejects.toThrow("unlink failed");
   await expectOriginalFiles();
 });
 
@@ -89,11 +93,7 @@ test.each(["staging", "publication"])(
         .mockImplementationOnce(actual.writeFile)
         .mockRejectedValueOnce(originalError);
     } else {
-      vi.mocked(rename).mockImplementation(async (from, to) => {
-        if (basename(String(from)) === "candidate" && String(to) === edits[1].destination)
-          throw originalError;
-        return actual.rename(from, to);
-      });
+      await failPublication(originalError);
     }
     vi.mocked(rm).mockRejectedValueOnce(new Error("cleanup denied"));
 
@@ -112,15 +112,46 @@ test("refuses an occupied destination before publishing links", async () => {
   expect(await readFile(edits[1].destination, "utf8")).toBe("Existing\n");
 });
 
+describe.each([undefined, "EPERM", "ENOTSUP", "EXDEV"])("when link() fails with %s", (code) => {
+  beforeEach(() => {
+    if (code) vi.mocked(link).mockRejectedValue(Object.assign(new Error(code), { code }));
+  });
+
+  test("keeps both sources when their destinations are one file", async (context) => {
+    // The first check of every destination passes; the file appears during publication.
+    const other = { ...edits[1], path: join(dir, "next.mdX"), source: "# Other\n" };
+    await writeFile(other.path, other.source);
+    // A case-insensitive file system cannot hold both names.
+    if ((await readdir(dir)).length < 3) context.skip();
+    await expect(publishMigration([...edits, other])).rejects.toThrow(
+      `Destination already exists: ${edits[1].destination}`,
+    );
+    expect((await readdir(dir)).sort()).toEqual(["next.mdX", "next.mdx", "start.md"]);
+    for (const edit of [edits[0], other])
+      expect(await readFile(edit.path, "utf8")).toBe(edit.source);
+  });
+
+  test("keeps a file that appears at a destination after the check", async () => {
+    const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+    vi.mocked(rename).mockImplementationOnce(async (from, to) => {
+      await actual.rename(from, to);
+      await actual.writeFile(edits[1].destination, "Existing\n");
+    });
+    await expect(publishMigration(edits)).rejects.toThrow("Destination already exists");
+    expect((await readdir(dir)).sort()).toEqual(["next.md", "next.mdx", "start.md"]);
+    for (const edit of edits) expect(await readFile(edit.path, "utf8")).toBe(edit.source);
+    expect(await readFile(edits[1].destination, "utf8")).toBe("Existing\n");
+  });
+});
+
 test("retains recovery files and reports their location if rollback fails", async () => {
   const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
   const originalError = new Error("publish failed");
   vi.mocked(rename).mockImplementation(async (from, to) => {
     if (basename(String(from)) === "original") throw new Error("restore failed");
-    if (basename(String(from)) === "candidate" && String(to) === edits[1].destination)
-      throw originalError;
     return actual.rename(from, to);
   });
+  await failPublication(originalError);
   const failure = await publishMigration(edits).catch((error: unknown) => error);
   expect(failure).toBeInstanceOf(Error);
   expect((failure as Error).cause).toBe(originalError);
@@ -170,14 +201,10 @@ test("keeps every source in the visible tree after each publication step", async
 test("falls back to copied backups when hard links are unavailable", async () => {
   const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
   vi.mocked(link).mockRejectedValue(Object.assign(new Error("EPERM"), { code: "EPERM" }));
-  vi.mocked(rename).mockImplementation(async (from, to) => {
-    if (basename(String(from)) === "candidate" && String(to) === edits[1].destination)
-      throw new Error("rename failed");
-    return actual.rename(from, to);
-  });
-  await expect(publishMigration(edits)).rejects.toThrow("rename failed");
+  await failPublication(new Error("unlink failed"));
+  await expect(publishMigration(edits)).rejects.toThrow("unlink failed");
   await expectOriginalFiles();
-  vi.mocked(rename).mockImplementation(actual.rename);
+  vi.mocked(unlink).mockImplementation(actual.unlink);
   expect(await publishMigration(edits)).toEqual([]);
   expect((await readdir(dir)).sort()).toEqual(["next.md", "start.md"]);
 });

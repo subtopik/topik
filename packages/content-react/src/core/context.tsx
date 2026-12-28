@@ -122,13 +122,16 @@ export function useResolvedTopikLink(href: unknown): ResolvedTopikLink | undefin
 export function useResolveLinkOnce(
   resolveLink: TopikLinkResolver | undefined,
 ): TopikLinkResolver | undefined {
-  const resolved = useContext(ResolvedTopikLinkContext)?.href;
+  const link = useContext(ResolvedTopikLinkContext);
+  const isResolved = link !== undefined;
+  const resolved = link?.href;
   return useMemo(
     () =>
-      resolveLink === undefined || resolved === undefined
+      resolveLink === undefined || !isResolved
         ? resolveLink
-        : (href: string) => (href === resolved ? href : resolveLink(href)),
-    [resolveLink, resolved],
+        : // Without a URL, the resolver returned an unsafe one; it is not asked again.
+          (href: string) => (href === resolved ? href : resolveLink(href)),
+    [resolveLink, isResolved, resolved],
   );
 }
 
@@ -137,17 +140,19 @@ export function useAuthoredLinkHandler(
   onNavigateLink: TopikLinkHandler | undefined,
 ): TopikLinkHandler | undefined {
   const link = useContext(ResolvedTopikLinkContext);
+  const isResolved = link !== undefined;
   const resolved = link?.href;
   const destination = link?.destination;
   return useMemo(() => {
-    if (!onNavigateLink || resolved === undefined || resolved === destination)
-      return onNavigateLink;
+    if (!onNavigateLink || !isResolved || resolved === destination) return onNavigateLink;
     return (href, event) => {
       if (href !== resolved) return onNavigateLink(href, event);
-      // A resolved asset has no destination: the browser opens it.
-      return destination === undefined ? false : onNavigateLink(destination, event);
+      // A resolved asset has no destination: the browser opens it. A rejected link has no URL.
+      return resolved === undefined || destination === undefined
+        ? false
+        : onNavigateLink(destination, event);
     };
-  }, [onNavigateLink, resolved, destination]);
+  }, [onNavigateLink, isResolved, resolved, destination]);
 }
 
 const TopikRenderedColorSchemeContext = createContext<TopikColorScheme | undefined>(undefined);

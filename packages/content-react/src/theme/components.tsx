@@ -27,6 +27,7 @@ import type {
   TopikLinkResolver,
 } from "../core/components";
 import {
+  ResolvedTopikLinkProvider,
   useAuthoredLinkHandler,
   useResolvedTopikLink,
   useResolveLinkOnce,
@@ -142,12 +143,9 @@ function resolveSafeHref(
   if (resolvedTarget === undefined && parseTopikResourceReference(target) === null) {
     resolvedTarget = target;
   }
-  if (parseTopikResourceReference(target) !== null && /^asset:/iu.test(resolvedTarget ?? "")) {
-    return undefined;
-  }
-  return typeof resolvedTarget === "string" && validateTopikBrowserHref(resolvedTarget).length === 0
-    ? resolvedTarget
-    : undefined;
+  // Only the renderer resolves assets; a browser cannot open the reference itself.
+  if (typeof resolvedTarget !== "string" || /^asset:/iu.test(resolvedTarget)) return undefined;
+  return validateTopikBrowserHref(resolvedTarget).length === 0 ? resolvedTarget : undefined;
 }
 
 /** The URL `onNavigateLink` receives: the authored one, except for resolved references. */
@@ -250,7 +248,10 @@ export function TopikCard({
   return (
     <div className="topik-card">
       {navigation}
-      <div className="topik-card__body">{children}</div>
+      <div className="topik-card__body">
+        {/* The card's resolution is for its own link, not for links in its body. */}
+        <ResolvedTopikLinkProvider>{children}</ResolvedTopikLinkProvider>
+      </div>
     </div>
   );
 }

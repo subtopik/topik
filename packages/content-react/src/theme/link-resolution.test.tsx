@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { ContentTag } from "@topik/content";
-import { act, type ReactNode } from "react";
+import { act, Children, isValidElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
@@ -269,6 +269,52 @@ describe.each(entryPoints)("link resolution through %s", (_name, render) => {
     },
   );
 
+  it("does not ask the resolver again for a URL it had rejected", () => {
+    const resolveLink = vi.fn((href: string) => (href === "/x" ? "javascript:alert(1)" : "/again"));
+    const onNavigateLink = vi.fn(() => true);
+    const results: unknown[] = [];
+    const Custom = ({ href, ...props }: TopikComponentProps) => {
+      const fromHook = useTopikLinkResolver();
+      const handler = useTopikLinkHandler();
+      const fromProp = props.resolveLink as typeof fromHook;
+      for (const resolver of [fromProp, fromHook])
+        if (resolver) results.push(resolver(href as string));
+      if (handler) results.push(handler(href as string, {} as Parameters<TopikLinkHandler>[1]));
+      return null;
+    };
+    renderToStaticMarkup(
+      <TopikContentProvider resolveLink={resolveLink} onNavigateLink={onNavigateLink}>
+        {render("[a](/x)", { components: { TopikLink: Custom }, resolveLink })}
+      </TopikContentProvider>,
+    );
+    expect(new Set(results)).toEqual(new Set([undefined, false]));
+    expect(resolveLink.mock.calls).toEqual([["/x"]]);
+    expect(onNavigateLink).not.toHaveBeenCalled();
+  });
+
+  it("resolves a component's own link in a card's body, even to the card's URL", () => {
+    const components = { TopikCallout: () => <TopikLink href="/en/x">inner</TopikLink> };
+    const source =
+      '{% card title="c" href="/x" %}\n{% callout %}\nBody\n{% /callout %}\n{% /card %}';
+    const element = (
+      <TopikContentProvider resolveLink={prefix}>
+        {render(source, { components, resolveLink: prefix })}
+      </TopikContentProvider>
+    );
+    expect(hrefs(element)).toEqual(["/en/x", "/en/en/x"]);
+  });
+
+  it("passes a custom card its body blocks one by one", () => {
+    const counts: number[] = [];
+    const TopikCardProbe = ({ children }: TopikComponentProps) => {
+      counts.push(Children.toArray(children).filter(isValidElement).length);
+      return null;
+    };
+    const source = '{% card title="c" href="/x" %}\nOne\n\nTwo\n{% /card %}';
+    renderToStaticMarkup(render(source, { components: { TopikCard: TopikCardProbe } }));
+    expect(counts).toEqual([2]);
+  });
+
   it("keeps the state of a card's body when a resolver is added", () => {
     const source =
       '{% card title="c" href="/y" %}\n{% accordion title="More" %}\nBody\n{% /accordion %}\n{% /card %}';
@@ -283,6 +329,29 @@ describe.each(entryPoints)("link resolution through %s", (_name, render) => {
     const element = render('{% card title="" href="/docs" /%}', { resolveLink: prefix });
     expect(hrefs(element)).toEqual(["/en/docs"]);
     expect(renderToStaticMarkup(element)).toContain(">/docs</span>");
+  });
+});
+
+describe("themed links used on their own", () => {
+  it.each([
+    undefined,
+    () => undefined,
+    () => {
+      throw new Error("failure");
+    },
+    () => Symbol("not a URL") as unknown as string,
+  ])("never link to an unresolved asset", (resolveLink) => {
+    const href = `asset:${assetName}`;
+    expect(
+      hrefs(
+        <>
+          <TopikLink href={href} resolveLink={resolveLink}>
+            pdf
+          </TopikLink>
+          <TopikCard href={href} resolveLink={resolveLink} title="pdf" />
+        </>,
+      ),
+    ).toEqual([]);
   });
 });
 

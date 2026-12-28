@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
@@ -101,6 +101,24 @@ describe("init command", () => {
     );
     expect(console.log).toHaveBeenCalledWith("Created .topik.yaml, wiki.yaml, index.md");
     expect(console.log).toHaveBeenCalledWith("Updated the Topik section of AGENTS.md");
+  });
+
+  test("updates AGENTS.md through a symbolic link to the project directory", async () => {
+    const project = join(dir, "project");
+    const linked = join(dir, "linked");
+    await mkdir(project);
+    await symlink(project, linked, process.platform === "win32" ? "junction" : "dir");
+    await writeFile(join(project, "AGENTS.md"), "<!--TOPIK START-->\nold\n<!--TOPIK END-->\n");
+
+    await runInit(linked);
+
+    expect(await readFile(join(project, "AGENTS.md"), "utf8")).toBe(AGENT_INSTRUCTIONS);
+    expect((await readdir(project)).sort()).toEqual([
+      ".topik.yaml",
+      "AGENTS.md",
+      "index.md",
+      "wiki.yaml",
+    ]);
   });
 
   test("does not follow an AGENTS.md that is a symbolic link", async () => {

@@ -1,4 +1,4 @@
-import { lstat, open, readFile, unlink } from "node:fs/promises";
+import { lstat, open, readFile, realpath, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { AGENT_INSTRUCTIONS_FILENAME, replaceFile } from "./format";
 
@@ -75,10 +75,21 @@ export const AGENT_INSTRUCTIONS_OUTCOME_MESSAGES: Record<AgentInstructionsOutcom
   kept: `Kept ${AGENT_INSTRUCTIONS_FILENAME} as it is: it has no single section between the Topik markers, or it is not a regular file`,
 };
 
+/** The real path of a directory, or the path as given when text cannot name the real one. */
+async function resolveDirectory(dir: string): Promise<string> {
+  const bytes = await realpath(dir, { encoding: "buffer" }).catch(() => undefined);
+  const path = bytes?.toString("utf8");
+  // Bytes that are not UTF-8 decode to U+FFFD, which can be the name of another directory.
+  return bytes && path && Buffer.from(path, "utf8").equals(bytes) ? path : dir;
+}
+
 /**
  * Create `AGENTS.md` in `dir`, or update the section Topik owns in an existing one. An existing
  * file is never followed through a link and is replaced through a temporary file, as
  * `topik format` replaces files. Throws when the file cannot be written.
+ *
+ * `dir` itself may be a symbolic link, because the user chose it. It is resolved for
+ * `replaceFile`, which refuses a linked root.
  */
 export async function writeAgentInstructions(dir: string): Promise<AgentInstructionsOutcome> {
   const path = join(dir, AGENT_INSTRUCTIONS_FILENAME);
@@ -112,7 +123,11 @@ export async function writeAgentInstructions(dir: string): Promise<AgentInstruct
   if (updated === undefined) return "kept";
   if (updated === existing) return "unchanged";
   const replaced = await replaceFile(
-    { root: dir, path: AGENT_INSTRUCTIONS_FILENAME, label: AGENT_INSTRUCTIONS_FILENAME },
+    {
+      root: await resolveDirectory(dir),
+      path: AGENT_INSTRUCTIONS_FILENAME,
+      label: AGENT_INSTRUCTIONS_FILENAME,
+    },
     bytes,
     Buffer.from(updated, "utf8"),
   );

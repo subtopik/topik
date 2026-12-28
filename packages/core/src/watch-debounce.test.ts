@@ -156,8 +156,10 @@ test.each(["close", "watch failure"])("%s ends the wait without compiling", asyn
   await advance(10);
   expect(vi.getTimerCount()).toBeGreaterThan(0);
   if (end === "watch failure") (control.fs as EventEmitter).emit("error", new Error("lost"));
-  await watcher.close();
+  else void watcher.close();
+  await advance(0);
   expect(vi.getTimerCount()).toBe(0);
+  await watcher.close();
   await advance(5000);
   expect(finish).toHaveLength(2);
   expect(watcher.state.status).toBe(end === "close" ? "compiling" : "error");

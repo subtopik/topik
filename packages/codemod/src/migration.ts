@@ -1,3 +1,4 @@
+import { constants } from "node:fs";
 import {
   chmod,
   copyFile,
@@ -33,11 +34,30 @@ export async function pathExists(path: string): Promise<boolean> {
   }
 }
 
+/**
+ * Give `candidate` its new name without ever replacing a file. `rename()` would overwrite one
+ * that the earlier check could not see, such as a page published moments ago under a name that
+ * the file system treats as the same.
+ */
+async function publishNew(candidate: string, destination: string): Promise<void> {
+  try {
+    await link(candidate, destination).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "EEXIST") throw error;
+      // Some file systems have no hard links, and report that with different codes.
+      return copyFile(candidate, destination, constants.COPYFILE_EXCL);
+    });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    throw new Error(`Destination already exists: ${destination}`, { cause: error });
+  }
+}
+
 /** Publish a planned migration with rollback for ordinary I/O failures.
  * Requires a serialized invocation; this is not a crash-atomic filesystem transaction,
  * but a source is never absent from the tree: in-place edits are a single atomic
  * rename over the source, and a renamed file is published before its source is removed.
- * An interrupted run can leave a staging directory and, for a rename, both names.
+ * An interrupted run can leave a staging directory and, for a rename, both names; without
+ * hard links the new one can be incomplete.
  */
 export async function publishMigration(edits: readonly MigrationEdit[]): Promise<string[]> {
   const staged: Array<
@@ -78,7 +98,8 @@ export async function publishMigration(edits: readonly MigrationEdit[]): Promise
         throw new Error(`Destination already exists: ${edit.destination}`);
     }
     for (const entry of staged) {
-      await rename(entry.candidate, entry.destination);
+      if (entry.destination === entry.path) await rename(entry.candidate, entry.path);
+      else await publishNew(entry.candidate, entry.destination);
       entry.published = true;
       if (entry.destination !== entry.path) {
         await unlink(entry.path);
@@ -93,7 +114,7 @@ export async function publishMigration(edits: readonly MigrationEdit[]): Promise
           if (entry.published) await rename(entry.backup, entry.path);
         } else {
           if (entry.removed) await rename(entry.backup, entry.path);
-          if (entry.published) await rename(entry.destination, entry.candidate);
+          if (entry.published) await unlink(entry.destination);
         }
       } catch (rollbackError) {
         failures.push(`${entry.directory}: ${String(rollbackError)}`);

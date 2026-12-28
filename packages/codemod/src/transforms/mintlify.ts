@@ -89,8 +89,9 @@ const TAG_NAME_RE = /[A-Z][A-Za-z0-9]*/y;
 const ATTR_RE = /([A-Za-z_][A-Za-z0-9_-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|(\{[^}]*\}))|(?=\s|$))/g;
 const NUMBER_LITERAL_RE = /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/u;
 const LINE_END_RE = /\r\n|\r|\n/gu;
-// Fence metadata words Mintlify reads as display options, not as a title.
-const FENCE_OPTION_WORDS = new Set(["lines", "wrap", "expandable"]);
+// Fence metadata words Mintlify reads as display options, not as a title. These are all the
+// flags in https://www.mintlify.com/docs/create/code; its other options take a value.
+const FENCE_OPTION_WORDS = new Set(["lines", "wrap", "expandable", "nocopy", "inline", "twoslash"]);
 
 export interface TransformOptions {
   /** Treat the source as MDX: refuse MDX-only ESM and expressions Topik would render as prose. */
@@ -116,8 +117,12 @@ export function transformMintlify(source: string, options: TransformOptions = {}
     return kept();
   }
   if (options.mdx) {
-    for (const { offset, message } of findMdxOnlySyntax(source, mdxTree, bomLength, bodyStart))
-      warn(warnings, source, offset, message);
+    // A page can have thousands of these, so find their lines without rereading the source.
+    const lines = lineStarts(source);
+    for (const { offset, message } of findMdxOnlySyntax(source, mdxTree, bomLength, bodyStart)) {
+      const line = lineIndex(lines, offset);
+      warnings.push({ line: line + 1, column: offset - lines[line] + 1, message });
+    }
     if (warnings.length > 0) return kept();
   }
 
@@ -620,6 +625,8 @@ function indentedCodeIn(
   return offsets;
 }
 
+/** What MDX reads as the start of a JSX tag or fragment; `a < b` and `<3` are not. */
+const MDX_JSX_RE = /<(?=[/>$_\p{ID_Start}])\/?[$\u200c\u200d\p{ID_Continue}.:-]*>?/uy;
 const MDX_ESM_RE = /^(?:import|export)(?=[\s{*])/u;
 
 /** MDX-only syntax that Topik would silently render as prose. */
@@ -643,6 +650,30 @@ function findMdxOnlySyntax(
       message: "MDX import/export statements have no Topik equivalent; source kept",
     });
   }
+  // The conversion handles or reports these itself. Nodes are visited in source order.
+  const protectedRanges = collectProtectedRanges(tree, bomLength);
+  let known = findNextTag(source, bodyStart, protectedRanges);
+  let commentEnd = 0;
+  const lastCommentEnd = source.lastIndexOf("-->");
+  const visitJsx = (start: number, end: number): void => {
+    for (let i = source.indexOf("<", start); i >= 0 && i < end; i = source.indexOf("<", i + 1)) {
+      if (i < commentEnd || isEscaped(source, i, start)) continue;
+      while (known && known.end <= i) known = findNextTag(source, known.end, protectedRanges);
+      if (known && i >= known.start) continue;
+      // Validation reports a comment; one with blank lines is still text here.
+      if (source.startsWith("<!--", i) && i < lastCommentEnd) {
+        commentEnd = source.indexOf("-->", i) + 3;
+        continue;
+      }
+      MDX_JSX_RE.lastIndex = i;
+      const tag = MDX_JSX_RE.exec(source)?.[0];
+      if (tag !== undefined)
+        found.push({
+          offset: i,
+          message: `MDX reads ${tag} as JSX, which has no Topik equivalent; source kept`,
+        });
+    }
+  };
   const visit = (node: SourceNode): void => {
     // MDX parses expressions in link labels and image alt text; destinations
     // and titles are literal strings and are not label children.
@@ -659,20 +690,25 @@ function findMdxOnlySyntax(
       const start = node.position!.start.offset! + bomLength;
       const end = node.position!.end.offset! + bomLength;
       for (let i = source.indexOf("{", start); i >= 0 && i < end; i = source.indexOf("{", i + 1)) {
-        let backslashes = 0;
-        for (let previous = i - 1; previous >= start && source[previous] === "\\"; previous--)
-          backslashes++;
-        if (backslashes % 2 === 0)
+        if (!isEscaped(source, i, start))
           found.push({
             offset: i,
             message: "MDX expressions ({\u2026}) have no Topik equivalent; source kept",
           });
       }
+      visitJsx(start, end);
     }
     node.children?.forEach(visit);
   };
   visit(tree as SourceNode);
   return found.sort((a, b) => a.offset - b.offset);
+}
+
+/** Whether an odd number of backslashes, none before `from`, precedes an offset. */
+function isEscaped(source: string, offset: number, from: number): boolean {
+  let backslashes = 0;
+  for (let i = offset - 1; i >= from && source[i] === "\\"; i--) backslashes++;
+  return backslashes % 2 !== 0;
 }
 
 interface FoundTag {
@@ -702,10 +738,7 @@ function findNextTag(
       i++;
       continue;
     }
-    let backslashes = 0;
-    for (let previous = i - 1; previous >= 0 && source[previous] === "\\"; previous--)
-      backslashes++;
-    if (backslashes % 2 !== 0) {
+    if (isEscaped(source, i, 0)) {
       i++;
       continue;
     }
@@ -853,7 +886,17 @@ function parseAttrs(
     if (definition.type === "boolean") {
       if (literal === "number" || (value !== "true" && value !== "false"))
         warn(warnings, source, offset, `Attribute ${sourceName} requires a boolean`);
-      else attrs.push(`${name}=${value}`);
+      else {
+        // JSX passes the text "false", which a component can treat as true.
+        if (literal === "string" && value === "false")
+          warn(
+            notes,
+            source,
+            offset,
+            `Attribute ${sourceName} on <${tag.name}> is the text "false", which JSX does not read as the boolean; converted to ${name}=false, check that this is what the page showed`,
+          );
+        attrs.push(`${name}=${value}`);
+      }
     } else if (definition.type === "number") {
       const number = Number(value);
       if (

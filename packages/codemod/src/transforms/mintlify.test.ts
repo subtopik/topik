@@ -672,6 +672,71 @@ describe("MDX-only syntax", () => {
   });
 });
 
+describe("JSX that Markdown reads as text", () => {
+  test.each([
+    ["a fragment", "<>\nhello\n</>\n", ["1:1 <>", "3:1 </>"]],
+    ["a member name", "<Foo.Bar>text</Foo.Bar>\n", ["1:1 <Foo.Bar>", "1:14 </Foo.Bar>"]],
+    ["a member of a known component", '<Tabs.Tab title="x" />\n', ["1:1 <Tabs.Tab"]],
+    ["an underscore name", "<_Foo />\n", ["1:1 <_Foo"]],
+    ["a dollar name", "<$Foo />\n", ["1:1 <$Foo"]],
+    ["a non-ASCII name", "<Élan />\n", ["1:1 <Élan"]],
+    ["a namespaced name", "<svg:rect />\n", ["1:1 <svg:rect"]],
+    ["a blank line in the tag", '<Foo\n\n  a="1" />\n', ["1:1 <Foo"]],
+    ["an even number of backslashes", "\\\\<Foo.Bar />\n", ["1:3 <Foo.Bar"]],
+    ["a component body", "<Note>\n  <Foo.Bar />\n</Note>\n", ["2:3 <Foo.Bar"]],
+    ["a link label", "[<Foo.Bar />](./page)\n", ["1:2 <Foo.Bar"]],
+    ["image alt text", "![<Foo.Bar />](./a.png)\n", ["1:3 <Foo.Bar"]],
+    ["a table cell", "| a |\n| - |\n| <Foo.Bar /> |\n", ["3:3 <Foo.Bar"]],
+    ["text after a comment sign in code", "`<!--` <Foo.Bar /> `-->`\n", ["1:8 <Foo.Bar"]],
+    [
+      "a comment sign in a known tag before it",
+      '<Note\n\n  title="<!--"\n>\n<Foo.Bar />\n</Note>\n\n`-->`\n',
+      ["5:1 <Foo.Bar"],
+    ],
+  ])("keeps MDX with %s", (_name, source, tags) => {
+    const result = transformMintlify(source, { mdx: true });
+    expect(result).toMatchObject({ content: source, changed: false });
+    expect(
+      result.warnings.map(({ line, column, message }) => {
+        const tag = /^MDX reads (\S+) as JSX/u.exec(message)?.[1];
+        return `${line}:${column} ${tag}`;
+      }),
+    ).toEqual(tags);
+    expect(transformMintlify(source).warnings).toEqual([]);
+  });
+
+  test.each([
+    ["comparisons", "a < b, a <= b, a <3 and a <- b\n"],
+    ["escapes", "\\<Foo.Bar> and &lt;Foo.Bar>\n"],
+    ["code", "`<Foo.Bar>`\n\n```jsx\n<Foo.Bar>\n```\n"],
+    ["autolinks", "<https://example.com/a> and <me@example.com>\n"],
+    ["metadata", "---\ntitle: <Foo.Bar>\n---\n\nBody.\n"],
+    ["link titles", '[a](./b "<Foo.Bar>")\n'],
+  ])("accepts MDX with %s", (_name, source) => {
+    expect(transformMintlify(source, { mdx: true })).toEqual({
+      content: source,
+      changed: false,
+      warnings: [],
+    });
+  });
+
+  test("leaves the tags of known components to the conversion", () => {
+    const source = '<Note\n\n  title="a <b.c"\n>\nx\n</Note>\n';
+    expect(transformMintlify(source, { mdx: true })).toEqual({
+      content: '{% callout variant="info" title="a <b.c" %}\nx\n{% /callout %}\n',
+      changed: true,
+      warnings: [],
+    });
+  });
+
+  test("reports a comment with blank lines as a comment", () => {
+    const { warnings } = transformMintlify("<!--\n\n<Foo.Bar />\n\n-->\n", { mdx: true });
+    expect(warnings).toEqual([
+      expect.objectContaining({ line: 1, message: expect.stringContaining("raw HTML") }),
+    ]);
+  });
+});
+
 describe("inline positions", () => {
   test.each([
     ["a table cell", "| a | b |\n|---|---|\n| <Note>x</Note> | y |\n", 3, 3, "Markdown table"],
@@ -850,7 +915,11 @@ describe("Mintlify code groups", () => {
     ["no language", "```\nx\n```", "has no title"],
     ["highlight options", "```js app.js {1-3}\nx\n```", "options"],
     ["attribute options", '```js title="app.js"\nx\n```', "options"],
-    ["display flags", "```js app.js wrap\nx\n```", "options"],
+    ...["lines", "wrap", "expandable", "nocopy", "inline", "twoslash"].map((word) => [
+      `the display flag ${word}`,
+      `\`\`\`js app.js ${word}\nx\n\`\`\``,
+      "options",
+    ]),
   ])("keeps a code group whose fence has %s", (_name, fence, message) => {
     const source = `<CodeGroup>\n${fence}\n</CodeGroup>\n`;
     const result = transformMintlify(source);
@@ -859,6 +928,15 @@ describe("Mintlify code groups", () => {
       { line: 2, column: 1, message: expect.stringContaining(message) },
     ]);
   });
+
+  test.each(["wrap.js", "twoslash.config.ts", "src/inline", "Twoslash example", "focus.ts"])(
+    "keeps the title %s, which only resembles a display flag",
+    (title) => {
+      expect(converted(`<CodeGroup>\n\`\`\`js ${title}\nx\n\`\`\`\n</CodeGroup>\n`)).toContain(
+        `{% codeTab title="${title}" %}`,
+      );
+    },
+  );
 
   test("keeps a code group with prose beside its fences", () => {
     const source = "<CodeGroup>\nIntro.\n\n```js a.js\nx\n```\n</CodeGroup>\n";
@@ -962,6 +1040,21 @@ describe("Mintlify grids", () => {
 });
 
 describe("Mintlify attribute forms", () => {
+  test("notes a boolean attribute written as the text false", () => {
+    const accordion = (value: string) =>
+      transformMintlify(`<Accordion title="A" defaultOpen=${value}>\nx\n</Accordion>\n`);
+    for (const value of ['"false"', "'false'"])
+      expect(accordion(value)).toEqual({
+        content: '{% accordion title="A" open=false %}\nx\n{% /accordion %}\n',
+        changed: true,
+        warnings: [
+          { line: 1, column: 22, message: expect.stringContaining("defaultOpen on <Accordion>") },
+        ],
+      });
+    for (const value of ["{false}", "{true}", '"true"'])
+      expect(accordion(value)).toMatchObject({ changed: true, warnings: [] });
+  });
+
   test("maps literal JSX expressions and renamed attributes", () => {
     const output = converted(
       [

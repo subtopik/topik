@@ -120,8 +120,10 @@ leaves it out of `wiki.yaml`:
 - anchors, `global`, versions, languages, products, menus and OpenAPI entries
 - icons, group tags and roots
 - legacy `mint.json` tabs and anchors
-- page references that are not lowercase Topik paths, or that have no `.md` or
-  `.mdx` file
+- page references that are not lowercase Topik paths of at most 512 characters, or
+  that have no `.md` or `.mdx` file
+- tab and dropdown links that are not valid external `http(s)` URLs, such as ones
+  with a raw `|` or `[`; raw non-ASCII characters are percent-encoded instead
 - repeated routes
 
 Topik allows one navigation surface per level. Where a Mintlify level mixes tabs

@@ -381,6 +381,9 @@ importers:
       '@topik/content':
         specifier: workspace:*
         version: link:../content
+      ajv-formats:
+        specifier: 'catalog:'
+        version: 3.0.1
       mdast-util-from-markdown:
         specifier: 'catalog:'
         version: 2.1.0
@@ -409,6 +412,9 @@ importers:
       vite-plus:
         specifier: 'catalog:'
         version: 1.11.0(@astrojs/compiler-rs@0.6.0)(@types/node@22.20.7)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jsdom@29.1.1)(playwright@1.65.1)(typescript@7.1.2)(yaml@2.9.1)
+      yaml:
+        specifier: 'catalog:'
+        version: 2.9.1
 
   packages/content:
     dependencies:
@@ -572,7 +578,7 @@ importers:
         version: 8.20.0
       ajv-formats:
         specifier: 'catalog:'
-        version: 3.0.1(ajv@8.20.0)
+        version: 3.0.1
       chokidar:
         specifier: ^6.0.1
         version: 6.0.1
@@ -667,7 +673,7 @@ importers:
         version: 8.20.0
       ajv-formats:
         specifier: 'catalog:'
-        version: 3.0.1(ajv@8.20.0)
+        version: 3.0.1
       json-schema-to-typescript:
         specifier: 'catalog:'
         version: 16.0.0
@@ -5643,8 +5649,8 @@ snapshots:
 
   acorn@8.19.0: {}
 
-  ajv-formats@3.0.1(ajv@8.20.0):
-    optionalDependencies:
+  ajv-formats@3.0.1:
+    dependencies:
       ajv: 8.20.0
 
   ajv@8.20.0:

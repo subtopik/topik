@@ -22,6 +22,7 @@ import { lstat, mkdir, mkdtemp, open } from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import { DEFAULT_FILE_SAFETY, type FileSafety } from "../assets/files";
+import { LINUX_O_PATH } from "./files";
 
 /*
  * Safe publication of a generated output directory, shared by `topik compile` and the Astro
@@ -32,6 +33,9 @@ import { DEFAULT_FILE_SAFETY, type FileSafety } from "../assets/files";
  */
 
 const PUBLISHED_DIRECTORY_MODE = 0o755;
+
+/** Open a directory, never a link to one, to list it or change its mode. */
+const DIRECTORY_READ_FLAGS = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
 
 /**
  * @internal Stable category of a refused publication. Callers map it to their own public
@@ -313,7 +317,7 @@ async function createOwnedTemporaryDirectory(
   const path = await mkdtemp(procFdChild(parent.fd, prefix));
   let handle: FileHandle | undefined;
   try {
-    handle = await open(path, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+    handle = await open(path, DIRECTORY_READ_FLAGS);
     const stat = await handle.stat({ bigint: true });
     if (!stat.isDirectory()) throw new OutputPublicationError("staging identity is invalid");
     return { name: basename(path), path, handle, tree: { entries: [] } };
@@ -348,7 +352,12 @@ async function openOwnedOutput(
   if (!stat.isDirectory()) {
     throw refused("target-collision");
   }
-  const directory = await openAnchoredChildDirectory(parent, target, false);
+  const directory = await openAnchoredChildDirectory(parent, target, false).catch((error) => {
+    if (error instanceof OutputPublicationError) throw error;
+    throw new OutputPublicationError("output directory could not be opened safely", undefined, {
+      cause: error,
+    });
+  });
   if (directory === undefined) {
     throw new OutputPublicationError("output directory could not be opened safely");
   }
@@ -435,10 +444,7 @@ function openBoundDirectorySync(
     for (let index = 0; index < components.length; index++) {
       let child: number;
       try {
-        child = openSync(
-          procFdChild(fd, components[index] ?? ""),
-          constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
-        );
+        child = openSync(procFdChild(fd, components[index] ?? ""), DIRECTORY_READ_FLAGS);
       } catch {
         throw new OutputPublicationError("cleanup entry changed while it was removed");
       }
@@ -557,10 +563,14 @@ async function openAnchoredOutputDirectory(
   if (normalized === "/")
     throw new OutputPublicationError("output root cannot be the filesystem root");
   const components = normalized.split("/").filter(Boolean);
-  let current = await open("/", constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+  // Directories above the output are only traversed, so they need search permission but not
+  // read permission. O_DIRECTORY is what refuses a link here: without it, O_PATH opens the link.
+  const flags = LINUX_O_PATH | constants.O_DIRECTORY | constants.O_NOFOLLOW;
+  let current: FileHandle | undefined;
   try {
+    current = await open("/", flags);
     for (const component of components) {
-      const child = await openAnchoredChildDirectory(current, component, create);
+      const child = await openAnchoredChildDirectory(current, component, create, flags);
       if (child === undefined) {
         await current.close();
         return undefined;
@@ -570,9 +580,9 @@ async function openAnchoredOutputDirectory(
     }
     return { handle: current };
   } catch (error) {
-    await current.close().catch(() => undefined);
+    await current?.close().catch(() => undefined);
     if (error instanceof OutputPublicationError) throw error;
-    throw refused("ancestor-unsafe");
+    throw refused("ancestor-unsafe", { cause: error });
   }
 }
 
@@ -661,10 +671,7 @@ function inspectBoundDirectorySync(
     if (child.isDirectory()) {
       let childFd: number | undefined;
       try {
-        childFd = openSync(
-          anchoredPath,
-          constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
-        );
+        childFd = openSync(anchoredPath, DIRECTORY_READ_FLAGS);
         inspectBoundDirectorySync(childFd, path, entries);
         const actual = fstatSync(childFd, { bigint: true });
         assertPathStillBindsIdentitySync(anchoredPath, actual, "directory");
@@ -793,10 +800,15 @@ function sha256OutputBytes(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
+/**
+ * Open a child directory without following a link; `undefined` means it does not exist. Errors
+ * other than a collision are rethrown as they are, for the caller to describe.
+ */
 async function openAnchoredChildDirectory(
   parent: FileHandle,
   component: string,
   create: boolean,
+  flags: number = DIRECTORY_READ_FLAGS,
 ): Promise<FileHandle | undefined> {
   if (
     component.length === 0 ||
@@ -808,12 +820,12 @@ async function openAnchoredChildDirectory(
   }
   const path = procFdChild(parent.fd, component);
   try {
-    return await open(path, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+    return await open(path, flags);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT" || !create) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-      throw refused("ancestor-collision");
-    }
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ELOOP" || code === "ENOTDIR") throw refused("ancestor-collision");
+    if (code !== "ENOENT") throw error;
+    if (!create) return undefined;
     const created = await mkdir(path, { mode: 0o700 }).then(
       () => true,
       (mkdirError) => {
@@ -823,7 +835,8 @@ async function openAnchoredChildDirectory(
     );
     let handle: FileHandle;
     try {
-      handle = await open(path, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+      // fchmod(2) below refuses an O_PATH descriptor.
+      handle = await open(path, created ? DIRECTORY_READ_FLAGS : flags);
     } catch {
       throw new OutputPublicationError("output directory identity could not be proven");
     }

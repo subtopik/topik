@@ -299,7 +299,8 @@ function compareUtf16(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
 
-function hasLoneSurrogate(value: string): boolean {
+/** @internal Whether text cannot be written as UTF-8, and so not as topik-json-v1. */
+export function hasLoneSurrogate(value: string): boolean {
   for (let index = 0; index < value.length; index++) {
     const unit = value.charCodeAt(index);
     if (unit >= 0xd800 && unit <= 0xdbff) {

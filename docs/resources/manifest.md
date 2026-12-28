@@ -89,7 +89,7 @@ The manifest and each selected configuration must be a regular, non-executable f
 - A compiled resource is limited to 24 MiB of JSON. Only a Wiki with a navigation of tens of thousands of pages can reach this; it fails with `resource-too-large` at its configuration.
 - A manifest lists at most 1,000 sources.
 - Configuration nesting is limited to 32 levels.
-- YAML uses core data types. Duplicate keys, aliases and custom tags are rejected.
+- YAML uses core data types. Duplicate keys, aliases and custom tags are rejected. Text in YAML or JSON cannot contain half of a surrogate pair, such as `"\uD800"`; write the character itself or both halves.
 - Unknown fields, unknown kinds, unsupported versions and missing sources are errors.
 
 ### Errors

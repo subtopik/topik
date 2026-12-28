@@ -44,7 +44,7 @@ import {
   type TopikAssetSemanticRecordV1,
   type TopikMaterializationRecordV1,
 } from "../assets/identity";
-import { serializeTopikJson } from "../assets/json";
+import { serializeTopikJson, TopikJsonValueError } from "../assets/json";
 import {
   isInlineMediaCompatible,
   isTopikActiveMediaType,
@@ -525,7 +525,9 @@ async function compileAssetResourcesWithReader(
   const semantic = createTopikAssetSemanticRecord(resolvedAssets, mappings);
   const materialization = createTopikMaterializationRecord(
     resources.map((resource) => {
-      const bytes = new TextEncoder().encode(serializeTopikJson(resource));
+      const bytes = new TextEncoder().encode(
+        serializeResource(resource, sourcePaths.get(resourceKey(resource))),
+      );
       if (bytes.byteLength > TOPIK_ASSET_LIMITS.maxResourceBytes)
         throw new PublicCompileError(
           "resource-too-large",
@@ -549,6 +551,24 @@ async function compileAssetResourcesWithReader(
     [...localPathByGeneratedName].sort(([left], [right]) => compareUtf8(left, right)),
   );
   return { resources, payloads, assetSourcePaths, semantic, materialization };
+}
+
+/** The schemas admit supplied values that JSON cannot hold, such as a lone surrogate. */
+function serializeResource(resource: CompiledResource, sourcePath: string | undefined): string {
+  try {
+    return serializeTopikJson(resource);
+  } catch (error) {
+    if (!(error instanceof TopikJsonValueError)) throw error;
+    throw new AssetCompilationError("Compiled resource cannot be written as JSON", [
+      topikAssetDiagnostic("TOPIK_ASSET_SCHEMA_INVALID", error.message, {
+        descriptorVersion: safeResourceDescriptorVersion(resource),
+        location: {
+          jsonPointer: error.pointer,
+          ...(sourcePath === undefined ? {} : { path: sourcePath }),
+        },
+      }),
+    ]);
+  }
 }
 
 /** @internal Shared with the source test suite to prove generated-name collision handling. */

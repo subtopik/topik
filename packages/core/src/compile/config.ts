@@ -6,7 +6,7 @@ import {
   readPortableAssetFileInSession,
   type PortableReadSession,
 } from "../assets/files";
-import { parseStrictTopikJson } from "../assets/json";
+import { hasLoneSurrogate, parseStrictTopikJson } from "../assets/json";
 import { isConfigurationPath, TOPIK_MANIFEST_LIMITS } from "../config/manifest";
 import { PublicCompileError } from "./public-errors";
 
@@ -90,7 +90,7 @@ export async function readConfigurationText(
   }
 }
 
-/** YAML core data only: no aliases, custom tags, duplicate keys, or unbounded nesting. */
+/** YAML core data only: no aliases, custom tags, duplicate keys, lone surrogates, or unbounded nesting. */
 export function parseSafeConfigurationYaml(raw: string): unknown {
   if (Buffer.byteLength(raw) > TOPIK_MANIFEST_LIMITS.maxBytes)
     throw new Error("Configuration is too large");
@@ -128,6 +128,7 @@ export function parseSafeConfigurationYaml(raw: string): unknown {
       for (const pair of node.items) {
         if (!isScalar(pair.key) || typeof pair.key.value !== "string")
           throw new Error("Invalid mapping key");
+        if (hasLoneSurrogate(pair.key.value)) throw new Error("Lone surrogate in mapping key");
         if (keys.has(pair.key.value)) throw new Error("Duplicate mapping key");
         keys.add(pair.key.value);
         pending.push({ node: pair.value as typeof document.contents, depth: depth + 1 });
@@ -135,6 +136,9 @@ export function parseSafeConfigurationYaml(raw: string): unknown {
     } else if (isSeq(node)) {
       for (const child of node.items)
         pending.push({ node: child as typeof document.contents, depth: depth + 1 });
+    } else if (isScalar(node) && typeof node.value === "string" && hasLoneSurrogate(node.value)) {
+      // An escape such as "\uD800" is valid YAML, but compiled output cannot hold it.
+      throw new Error("Lone surrogate in text");
     }
   }
   return document.toJS({ maxAliasCount: 0 });

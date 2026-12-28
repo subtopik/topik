@@ -36,6 +36,11 @@ export function formatUnreadableResourceFile(file: string, error: unknown): stri
   return `${safeFileLabel(file)}: ${formatPublicCliError(error)}`;
 }
 
+/** Render a symbolic link that was not followed, with its safe label. */
+export function formatSkippedSymlink(file: string): string {
+  return `${safeFileLabel(file)}: Symbolic link skipped.`;
+}
+
 /** The check that produced a `topik validate --json` diagnostic. */
 export type ValidationCheck = "read" | "schema" | "graph" | "content";
 
@@ -62,6 +67,8 @@ export interface ValidationReportJson {
   /** Checks that ran, always starting with `schema`. */
   checks: ValidationCheck[];
   diagnostics: ValidationDiagnosticJson[];
+  /** Target-relative symbolic links that were not followed. They do not affect `valid`. */
+  skippedSymlinks: string[];
 }
 
 /** A validation error as a JSON diagnostic, reduced to the same safe labels as terminal output. */
@@ -94,7 +101,7 @@ export function toReadDiagnosticJson(
   };
 }
 
-function safeFileLabel(file: string): string {
+export function safeFileLabel(file: string): string {
   const label = sanitizeTopikDiagnosticFile(file);
   return label === undefined || (label === "content" && file !== "content")
     ? "resource file"

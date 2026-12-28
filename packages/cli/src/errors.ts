@@ -60,6 +60,7 @@ const PUBLIC_CLI_ERROR_MESSAGES = Object.freeze({
   "resource-format-unsupported": "Resource input format is unsupported.",
   "resource-json-invalid": "JSON resource input could not be parsed.",
   "resource-jsonl-invalid": "JSONL resource input could not be parsed.",
+  "resource-none-found": "No resources were found to validate.",
   "resource-read-failed": "Resource input could not be read.",
   "resource-validation-failed": "Resource validation failed.",
   "resource-yaml-invalid": "YAML resource input could not be parsed.",

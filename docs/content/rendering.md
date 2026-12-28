@@ -304,16 +304,20 @@ authored.
 
 `TopikAccordion` receives the accordion's `id`, explicit or generated, and sets
 it on its `<details>`. When the page opens with a fragment that names the
-accordion or an element inside it, or the fragment changes to one, the
-accordion opens. Browsers already reveal some targets inside a closed
-`<details>`, but not the `<details>` itself and not in every browser. A custom
-`TopikAccordion` should render the `id` so links reach it.
+accordion or an element inside it, the fragment changes to one, or the reader
+follows a link to the current fragment again, the accordion opens. Browsers
+already reveal some targets inside a closed `<details>`, but not the `<details>`
+itself and not in every browser. A custom `TopikAccordion` should render the
+`id` so links reach it.
 
 ### Links into tabs
 
 When the page opens with a fragment that names an element inside a tab or code
-group panel that is not selected, or the fragment changes to one, the tab that
-holds it is selected and the element is scrolled into view.
+group panel that is not selected, the fragment changes to one, or the reader
+follows a link to the current fragment again, the tab that holds it is selected
+and the element is scrolled into view. A click that the application handles
+itself, with `preventDefault()` or by returning `true` from `onNavigateLink`,
+does not select a tab or open an accordion.
 
 ### Compile before rendering
 

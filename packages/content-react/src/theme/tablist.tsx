@@ -7,6 +7,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import { watchFragment } from "./fragment";
 
 function useRovingTabs(tabCount: number) {
   const [selectedIndex, setSelected] = useState(0);
@@ -93,39 +94,29 @@ export function TopikTablist({
   const rootRef = useRef<HTMLDivElement | null>(null);
   const panelRefs = useRef<Array<HTMLDivElement | null>>([]);
 
-  // A link to an element inside a hidden panel selects that panel's tab, on load and when
-  // the fragment changes, so the target can be seen.
+  const [revealed, setRevealed] = useState<{ target: Element }>();
+
+  // A link to an element inside a hidden panel selects that panel's tab, so the target can be seen.
   useEffect(() => {
     const view = rootRef.current?.ownerDocument.defaultView;
     if (!view) return;
-    let frameId: number | undefined;
-    const reveal = () => {
-      const hash = view.location.hash.slice(1);
-      if (!hash) return;
-      let name = hash;
-      try {
-        name = decodeURIComponent(hash);
-      } catch {
-        // Keep the fragment as written, as browsers do.
-      }
-      const target = view.document.getElementById(name);
-      if (!target) return;
+    return watchFragment(view, (target) => {
       const index = panelRefs.current.findIndex((panel) => panel?.contains(target));
       if (index === -1) return;
       selectTab(index);
-      if (frameId !== undefined) view.cancelAnimationFrame?.(frameId);
-      frameId = view.requestAnimationFrame?.(() => {
-        frameId = undefined;
-        target.scrollIntoView?.();
-      });
-    };
-    reveal();
-    view.addEventListener("hashchange", reveal);
+      setRevealed({ target });
+    });
+  }, [selectTab]);
+
+  // An effect runs once the panel is shown; a hidden target cannot be scrolled to.
+  useEffect(() => {
+    const view = revealed?.target.ownerDocument.defaultView;
+    if (!view) return;
+    const frameId = view.requestAnimationFrame?.(() => revealed.target.scrollIntoView?.());
     return () => {
       if (frameId !== undefined) view.cancelAnimationFrame?.(frameId);
-      view.removeEventListener("hashchange", reveal);
     };
-  }, [selectTab]);
+  }, [revealed]);
 
   return (
     <div className={className} ref={rootRef}>

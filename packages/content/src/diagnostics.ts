@@ -39,7 +39,8 @@ const TOPIK_LINK_DIAGNOSTIC_MESSAGES: Readonly<Record<string, string>> = {
     "Link target shares its title with another heading or accordion, so its generated ID depends on position; give the heading an explicit {% #id %} or the accordion an explicit id.",
   "link-href-empty": "Link target is required.",
   "link-page-not-found": "Internal link target page was not found.",
-  "link-reference-ambiguous": "Resource reference target is ambiguous.",
+  "link-reference-ambiguous":
+    "Link target matches more than one page. If it is a path, link to the exact file, or use the page's ref:// reference if several sources read that file.",
   "link-reference-invalid": "Resource link target is not a valid reference.",
   "link-reference-unresolved": "Resource link target requires a browser URL resolver.",
   "link-scheme-unsafe": "Link scheme is unsafe.",

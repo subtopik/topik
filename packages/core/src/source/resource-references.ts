@@ -15,6 +15,7 @@ import { compileResourceLinks } from "../compile/links";
 import {
   isSourceNonPageReference,
   isSourceFolderReference,
+  preferOwnSource,
   resolveSourceReferencePath,
   sourcePathInventory,
 } from "../reference-paths";
@@ -23,6 +24,9 @@ import { resolveCourseContentHref, resolveCourseNavigation } from "../course-nav
 import { sourceCourseContext } from "./course";
 
 type ContentResource = Extract<Resource, { type: "WikiPage" | "Guide" | "CoursePage" }>;
+/** Whether a page belongs to the source that declares the linking document. */
+type OwnSource = (page: ContentResource) => boolean;
+
 function courseName(
   resource: ContentResource,
   resources: ReadonlyMap<string, Resource>,
@@ -145,6 +149,7 @@ export function prepareSourceResourceReferences(
   desired: ReadonlyMap<string, Resource>,
   originalInventory: ReadonlySet<string>,
   currentInventory: ReadonlySet<string>,
+  isOwnSource: OwnSource,
 ): SourceDocumentProvenance | undefined {
   const supplied: SourceDocumentProvenance["references"][number][] = [];
   const rewritten = rewriteTopikNavigationReferences(
@@ -167,6 +172,7 @@ export function prepareSourceResourceReferences(
         originalPaths,
         base,
         originalInventory,
+        isOwnSource,
       );
       // A new directory cannot replace an already established page destination.
       if (
@@ -185,6 +191,7 @@ export function prepareSourceResourceReferences(
               currentPaths,
               desired,
               currentInventory,
+              isOwnSource,
             ));
       if (
         !target ||
@@ -243,6 +250,7 @@ export function resolveSourcePathReference(
   paths: ReadonlyMap<string, string>,
   resources: ReadonlyMap<string, Resource>,
   inventory: ReadonlySet<string> = sourcePathInventory(paths.values()),
+  isOwnSource: OwnSource = () => false,
 ): ContentResource | undefined {
   if (href.startsWith("#") || /^[a-z][a-z0-9+.-]*:/i.test(href) || href.startsWith("//"))
     return undefined;
@@ -263,11 +271,11 @@ export function resolveSourcePathReference(
       const stem = source.replace(/\.(?:mdx?|markdown)$/i, "");
       pages.set(stem, [...(pages.get(stem) ?? []), resource]);
     }
-    const candidates = folderLandingCandidates(path, pages).flat();
+    const candidates = preferOwnSource(folderLandingCandidates(path, pages).flat(), isOwnSource);
     return candidates.length === 1 ? candidates[0] : undefined;
   }
   if (href.startsWith("/") && !/\.(?:mdx?|markdown)$/i.test(path)) return undefined;
-  return findSourceReferenceTarget(path, paths, resources);
+  return findSourceReferenceTarget(path, paths, resources, isOwnSource);
 }
 
 /** Candidate filesystem precedence must still agree with the selected page identity. */
@@ -280,6 +288,7 @@ export function isSourceReferenceShadowed(
   resources: ReadonlyMap<string, Resource>,
   inventory: ReadonlySet<string>,
   target: string,
+  isOwnSource: OwnSource,
 ): boolean {
   const publicTarget = sourcePublicRouteTarget(resource, reference.href, paths, resources);
   if (publicTarget) return `${publicTarget.type}/${publicTarget.name}` !== target;
@@ -292,6 +301,7 @@ export function isSourceReferenceShadowed(
     paths,
     resources,
     inventory,
+    isOwnSource,
   );
   return !page || `${page.type}/${page.name}` !== target;
 }
@@ -300,6 +310,7 @@ function findSourceReferenceTarget(
   path: string,
   paths: ReadonlyMap<string, string>,
   resources: ReadonlyMap<string, Resource>,
+  isOwnSource: OwnSource,
 ): ContentResource | undefined {
   const exact = [...paths].filter(([, sourcePath]) => sourcePath === path);
   // An explicit extension names a file, rather than a logical stem shared by .md and .mdx.
@@ -309,14 +320,17 @@ function findSourceReferenceTarget(
       : [...paths].filter(
           ([, sourcePath]) => sourcePath.replace(/\.(?:mdx?|markdown)$/i, "") === path,
         );
-  const targets = candidates
-    .map(([key]) => resources.get(key))
-    .filter(
-      (resource): resource is ContentResource =>
-        resource?.type === "WikiPage" ||
-        resource?.type === "Guide" ||
-        resource?.type === "CoursePage",
-    );
+  const targets = preferOwnSource(
+    candidates
+      .map(([key]) => resources.get(key))
+      .filter(
+        (resource): resource is ContentResource =>
+          resource?.type === "WikiPage" ||
+          resource?.type === "Guide" ||
+          resource?.type === "CoursePage",
+      ),
+    isOwnSource,
+  );
   return targets.length === 1 ? targets[0] : undefined;
 }
 
@@ -327,9 +341,11 @@ export async function normalizeSourceResourceReferences(
 ): Promise<Resource[]> {
   const sourcePathsByResource: Record<string, string> = {};
   const sourceDirectoriesByResource: Record<string, string> = {};
+  const sourceConfigsByResource: Record<string, string> = {};
   for (const document of project.documents) {
     sourcePathsByResource[document.resource] = document.path;
     sourceDirectoriesByResource[document.resource] = document.directory;
+    sourceConfigsByResource[document.resource] = document.config;
   }
   const linked = await withSourceScratch(project.tree, (rootDir) =>
     compileResourceLinks({
@@ -337,6 +353,7 @@ export async function normalizeSourceResourceReferences(
       resources: resources.filter((resource) => resource.type !== "Asset"),
       sourcePathsByResource,
       sourceDirectoriesByResource,
+      sourceConfigsByResource,
       allowCompiledAssetReferences: true,
     }),
   );
@@ -356,6 +373,7 @@ export function restoreSourceResourceReferences(
   base: ReadonlyMap<string, Resource>,
   desired: ReadonlyMap<string, Resource>,
   currentInventory: ReadonlySet<string>,
+  isOwnSource: OwnSource,
 ): { content: string; repairs: SourceReferenceRepair[] } {
   const key = `${resource.type}/${resource.name}`;
   const repairs: SourceReferenceRepair[] = [];
@@ -402,6 +420,7 @@ export function restoreSourceResourceReferences(
           desired,
           currentInventory,
           targetKey,
+          isOwnSource,
         );
       let unchangedContext =
         !shadowed() && document?.path === path && destination === originalPaths.get(targetKey);

@@ -18,7 +18,7 @@ import {
   readPortableAssetFileInSession,
   type PortableReadSession,
 } from "../assets/files";
-import { resolveSourceReferencePath } from "../reference-paths";
+import { preferOwnSource, resolveSourceReferencePath } from "../reference-paths";
 import { folderLandingCandidates, isFolderHref, resolveDeclaredPublicRoute } from "../folder-links";
 import {
   resolveCourseContentHref,
@@ -65,6 +65,12 @@ export interface CompileResourceLinksInput {
   resources: readonly SourceResource[];
   sourcePathsByResource: Readonly<Record<string, string>>;
   sourceDirectoriesByResource?: Readonly<Record<string, string>>;
+  /**
+   * The configuration path that declares each document. When several sources read one file, a
+   * link to it selects the page of the linking document's own source. Without this, all
+   * documents count as one source.
+   */
+  sourceConfigsByResource?: Readonly<Record<string, string>>;
   referenceTargets?: readonly CompileResourceReferenceTarget[];
   /** @internal Source round-trip comparison may already contain compiled Asset locators. */
   allowCompiledAssetReferences?: boolean;
@@ -236,6 +242,8 @@ export async function compileResourceLinksInSession(
       firstDiagnostic = diagnostics.length;
     };
     const directory = input.sourceDirectoriesByResource?.[key] ?? "";
+    const isOwnSource = (target: ReferenceResource) =>
+      input.sourceConfigsByResource?.[resourceKey(target)] === input.sourceConfigsByResource?.[key];
     const replacements = new Map<
       string,
       { reference: TopikResourceReference; status: CompiledResourceReference["status"] }
@@ -313,7 +321,10 @@ export async function compileResourceLinksInSession(
           (await isDirectory(path)));
       const landingPages =
         folder && path !== undefined
-          ? folderLandingCandidates(path, targetsByExtensionlessPath).flat()
+          ? preferOwnSource(
+              folderLandingCandidates(path, targetsByExtensionlessPath).flat(),
+              isOwnSource,
+            )
           : [];
       if (folder && landingPages.length !== 1) {
         appendLinkDiagnostic(
@@ -330,20 +341,22 @@ export async function compileResourceLinksInSession(
         // Leave unsupported files to the Asset pipeline so its safety checks still apply.
         if (asset.valid && asset.kind === "local" && (await hasNonPageFile(path))) continue;
       }
-      const candidates =
-        path === undefined || (link.href.startsWith("/") && !markdown)
+      const candidates = preferOwnSource(
+        (path === undefined || (link.href.startsWith("/") && !markdown)
           ? undefined
           : markdown
             ? targetsByPath.get(path)
             : extensionless
               ? targetsByExtensionlessPath.get(path)
-              : undefined;
+              : undefined) ?? [],
+        isOwnSource,
+      );
       // A declared virtual route does not need to be a valid physical filename.
       let target = routeTarget
         ? localTargets.get(`${resource.type}/${routeTarget.page}`)
         : folder
           ? landingPages[0]
-          : candidates?.length === 1
+          : candidates.length === 1
             ? candidates[0]
             : undefined;
       // The root route has no portable file path; admit only the literal route, not
@@ -404,7 +417,12 @@ export async function compileResourceLinksInSession(
       if (!markdown && path !== undefined && link.kind === "link") {
         if (await hasNonPageFile(path)) continue;
       }
-      appendLinkDiagnostic("link-page-not-found", link, policy, diagnostics);
+      appendLinkDiagnostic(
+        candidates.length > 1 ? "link-reference-ambiguous" : "link-page-not-found",
+        link,
+        policy,
+        diagnostics,
+      );
     }
 
     toFileLines();

@@ -72,7 +72,7 @@ The declared `kind` selects the configuration schema, regardless of the filename
 
 The working directory never affects resolution. Paths inside a configuration and media references must also stay within their local containment rules.
 
-A `config` path uses normalized, portable `/` spelling. The compiler rejects absolute paths, URLs, traversal, duplicate declarations, case and Unicode aliases, and unsafe file types. Two sources may share or nest directories.
+A `config` path uses normalized, portable `/` spelling. The compiler rejects absolute paths, URLs, traversal, duplicate declarations, case and Unicode aliases, and unsafe file types. Two sources may share or nest directories, and may read the same file; [links between pages](./navigation.md#links-between-pages) then stay within their own source.
 
 The location for new media is a setting of each local configuration: see [New media destination](./assets.md#new-media-destination).
 

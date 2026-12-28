@@ -111,6 +111,13 @@ including CoursePage and Guide targets and links between source kinds in a
 manifest. Links to supported local downloads compile to Assets; see
 [Assets](./assets.md).
 
+When several sources in a manifest read the same file, each has its own page for
+it. A link selects the page of the linking document's own Wiki, Course or
+collection. If that source does not read the file and exactly one other source
+does, the link selects that page. If several other sources do, the link reports
+`link-reference-ambiguous`; write the [`ref://` reference](#compiled-links-are-ref-references)
+of the page you mean.
+
 ### Compiled links are `ref://` references
 
 Compiled WikiPage, Guide, and CoursePage content stores every resolved document
@@ -165,9 +172,11 @@ A landing page must meet these rules:
   collection. A nested Guide folder needs its own declared collection, or an
   `include` pattern of its parent collection that selects it. Files on disk do
   not automatically become pages.
-- It is the only candidate. Multiple candidates, including both `index` and
-  `README`, report `link-reference-ambiguous`; there is no implicit priority. Use
-  an explicit filename to disambiguate.
+- It is the only candidate in the linking document's own source or, when that
+  source declares none, in all other sources. Multiple candidates, including both
+  `index` and `README`, report `link-reference-ambiguous`; there is no implicit
+  priority. Use an explicit filename to disambiguate, or a `ref://` reference when
+  several other sources read that file.
 
 A folder without a declared landing reports `link-page-not-found`, as an error,
 warning, or nothing according to the link policy.
@@ -352,7 +361,9 @@ in this order:
 1. Read authoring metadata and source paths with `discoverWikiResources`,
    `discoverGuideResources`, and `discoverCourseResources`. These do not compile
    Assets or resolve destinations.
-2. Merge the declared inventory and run `compileResourceLinks`.
+2. Merge the declared inventory and run `compileResourceLinks`. If several
+   sources read the same files, pass the configuration path of each document in
+   `sourceConfigsByResource`, so that links stay within their own source.
 3. Check its diagnostics.
 4. Pass its rewritten resources to `compileAssetResources`.
 

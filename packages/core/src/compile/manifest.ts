@@ -275,6 +275,7 @@ async function runManifest(
   const sourcePathsByResource: Record<string, string> = {};
   const bodyLinesByResource: Record<string, number> = {};
   const sourceDirectoriesByResource: Record<string, string> = {};
+  const sourceConfigsByResource: Record<string, string> = {};
   const protectedSourcePaths = [TOPIK_MANIFEST_FILENAME, ...sources.map((source) => source.config)];
   // Persons are shared by every source, so the manifest declares them once.
   resources.push(...structuredClone(manifest.persons ?? []));
@@ -355,10 +356,12 @@ async function runManifest(
         sourcePath: posix.join(source.directory, document.sourcePath),
       });
       sourceDirectoriesByResource[key] = source.directory;
+      sourceConfigsByResource[key] = source.config;
     }
     for (const [key, path] of Object.entries(discovered.sourcePathsByResource)) {
       sourcePathsByResource[key] = posix.join(source.directory, path);
       sourceDirectoriesByResource[key] = source.directory;
+      sourceConfigsByResource[key] = source.config;
     }
     protectedSourcePaths.push(
       ...discovered.consumedSourcePaths.map((path) => posix.join(source.directory, path)),
@@ -385,6 +388,7 @@ async function runManifest(
         resources,
         sourcePathsByResource,
         sourceDirectoriesByResource,
+        sourceConfigsByResource,
         bodyLinesByResource,
         // Compilation stops before here when any document failed validation.
         ...(failures === undefined ? {} : { unvalidatedDocuments }),

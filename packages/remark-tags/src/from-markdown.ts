@@ -59,6 +59,54 @@ function location(message: string, node: Node, id: string, tag?: string): TagDia
   };
 }
 
+/**
+ * `{%` after an even number of backslashes, with what can follow in a URL, which has no spaces: the
+ * end, `$`, `/`, or a name up to the end or `%}`. Other text is percent-encoded, as in `{%e9}`.
+ */
+const SWALLOWED_OPENER = /\{%(?<=(?<!\\)(?:\\\\)*\{%)(?:$|[$/]|[a-z][\w-]*(?:$|\/?%\}))/;
+
+/** A final `{%ad`: a tag if its line goes on to `%}` after the link, else an encoded byte. */
+const HEX_NAME = /^\{%[\da-fA-F]{2}$/;
+
+/** Whether the text after a link reaches `%}` in the same line, before another `{%`. */
+function closesTag(siblings: readonly TreeNode[], linkIndex: number): boolean {
+  const line = siblings[linkIndex].position?.start.line;
+  for (let index = linkIndex + 1; index < siblings.length; index++) {
+    const node = siblings[index];
+    if (isMarker(node) || node.type === "break") return false;
+    // Attribute values can hold other Markdown, such as emphasis or a URL.
+    const text = (node.type === "link" ? node.children?.[0] : node) as TreeNode & {
+      value?: string;
+    };
+    if (text?.type !== "text") {
+      if (node.position?.end.line !== line) return false;
+      continue;
+    }
+    const value = text.value!;
+    if (index === linkIndex + 1 && !/^[^\S\r\n]/.test(value)) return false;
+    const end = /[\r\n]|\{%|%\}/.exec(value);
+    if (end) return end[0] === "%}";
+  }
+  return false;
+}
+
+/**
+ * Find a tag opener inside a GFM autolink literal, whose tokenizer consumes everything up to
+ * whitespace. Only literals start where their text starts: `<url>` and `[text](url)` have an
+ * opening delimiter. Escaped openers and percent-encoded bytes, as in `{%22a%22:1}`, stay links.
+ */
+function swallowedOpener(siblings: readonly TreeNode[], linkIndex: number): Node | undefined {
+  const node = siblings[linkIndex];
+  const text = node.type === "link" ? (node.children?.[0] as TreeNode & { value?: string }) : null;
+  const start = node.position?.start;
+  if (!start || text?.type !== "text" || text.position?.start.offset !== start.offset) return;
+  const index = text.value!.search(SWALLOWED_OPENER);
+  if (index < 0) return;
+  if (HEX_NAME.test(text.value!.slice(index)) && !closesTag(siblings, linkIndex)) return;
+  const point = { line: start.line, column: start.column + index };
+  return { type: "topikTagMarker", position: { start: point, end: point } };
+}
+
 function limitError(message: string, node: Node): never {
   throw new TagSyntaxError([location(message, node, "tag-content-limit")]);
 }
@@ -191,8 +239,17 @@ function convert(
       stack.pop();
     }
 
-    for (const child of parent.children) {
+    for (const [index, child] of parent.children.entries()) {
       if (!isMarker(child)) {
+        const swallowed = swallowedOpener(parent.children, index);
+        if (swallowed)
+          errors.push(
+            location(
+              "Tag directly after a bare URL is read as part of the URL; put a space before the tag, or write the URL as <https://example.com>",
+              swallowed,
+              "tag-placement-invalid",
+            ),
+          );
         walk(child);
         append(child);
         continue;

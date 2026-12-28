@@ -780,6 +780,27 @@ describe("caller-built template serialization", () => {
     expect(write(parse(output))).toBe(output);
   });
 
+  test("round trips random fence headers inside lists and block quotes", () => {
+    let seed = 508;
+    const pick = (values: string[]) => values[(seed = (seed * 48271) % 2147483647) % values.length];
+    const parts = ["", "~", "```", "&#x7E;", "&amp;#x7E;", "\\~", "\\\\", "js"];
+    const payloads = ["x", "```", "~~~", "```\n~~~~", "~~~\n````"];
+    for (let run = 0; run < 1500; run++) {
+      const lang = `${pick(parts)}js`;
+      const meta = `${pick(["", "&#x20;", "&#9;"])}${pick(parts)}${pick(["", "x"])}`;
+      const prefix = pick(["", "> ", "- ", "> - "]);
+      const source =
+        `{% template code %}\n~~~~~ ${lang} ${meta}\n${pick(payloads)}\n~~~~~\n{% /template code %}`
+          .split("\n")
+          .map((line, index) => (index ? prefix.replace("-", " ") : prefix) + line)
+          .join("\n");
+      const tree = parse(source);
+      const output = write(tree);
+      expect(meaning(parse(output)), source).toEqual(meaning(tree));
+      expect(write(parse(output)), source).toBe(output);
+    }
+  });
+
   test("counts an encoded leading language tilde against the length limit", () => {
     const tree = (length: number) =>
       ({

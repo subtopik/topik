@@ -44,6 +44,7 @@
   "dependencies": {
     "@drizzle-team/brocli": "catalog:",
     "@topik/content": "workspace:*",
+    "ajv-formats": "catalog:",
     "mdast-util-from-markdown": "catalog:",
     "mdast-util-frontmatter": "catalog:",
     "micromark-extension-frontmatter": "catalog:"
@@ -54,7 +55,8 @@
     "micromark-util-types": "catalog:",
     "typescript": "catalog:",
     "vite": "catalog:",
-    "vite-plus": "catalog:"
+    "vite-plus": "catalog:",
+    "yaml": "catalog:"
   },
   "engines": {
     "node": ">=22.22.0"

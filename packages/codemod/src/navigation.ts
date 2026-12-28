@@ -1,3 +1,5 @@
+import { fullFormats } from "ajv-formats/dist/formats.js";
+
 /** Mintlify configuration files, in order of preference. */
 export const MINTLIFY_CONFIG_FILES = ["docs.json", "mint.json"] as const;
 export type MintlifyConfigFile = (typeof MINTLIFY_CONFIG_FILES)[number];
@@ -31,8 +33,11 @@ const WIKI_ID_MAX_LENGTH = 46;
 const TITLE_MAX_LENGTH = 256;
 const DESCRIPTION_MAX_LENGTH = 1024;
 const HREF_MAX_LENGTH = 2048;
+const PAGE_PATH_MAX_LENGTH = 512;
 const MAX_DEPTH = 32;
 const PAGE_PATH = /^[a-z0-9]+(?:-[a-z0-9]+)*(?:\/[a-z0-9]+(?:-[a-z0-9]+)*)*$/;
+// `@topik/core` checks hrefs with this same format.
+const uriFormat = fullFormats.uri as (value: string) => boolean;
 
 /**
  * Convert Mintlify `docs.json` or legacy `mint.json` navigation to a Topik `wiki.yaml`.
@@ -194,6 +199,13 @@ class Converter {
       );
       return;
     }
+    if (page.length > PAGE_PATH_MAX_LENGTH) {
+      this.warn(
+        path,
+        `page ${label} is longer than ${PAGE_PATH_MAX_LENGTH} characters; not converted`,
+      );
+      return;
+    }
     if (!this.pages.has(page)) {
       this.warn(path, `page ${label} has no .md or .mdx file in the directory; not converted`);
       return;
@@ -259,7 +271,7 @@ class Converter {
           `${path}.href`,
           hasChildren
             ? `a ${type} with both a link and pages is not converted`
-            : "only external http(s) URLs are converted",
+            : `only external http(s) URLs of at most ${HREF_MAX_LENGTH} characters are converted, with characters such as | and [ percent-encoded`,
         );
         return;
       }
@@ -301,6 +313,7 @@ function isObject(value: unknown): value is JsonObject {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/** The href as core accepts it: unchanged, or else as a browser would request it. */
 function externalHref(value: unknown): string | undefined {
   if (typeof value !== "string" || value.length > HREF_MAX_LENGTH) return;
   if (!/^https?:\/\/[^\s/?#]+/.test(value) || /\s/.test(value)) return;
@@ -311,7 +324,11 @@ function externalHref(value: unknown): string | undefined {
   }
   try {
     const url = new URL(value);
-    return url.protocol === "http:" || url.protocol === "https:" ? value : undefined;
+    if (url.protocol !== "http:" && url.protocol !== "https:") return;
+    // The parser escapes only what a browser escapes too, so the link keeps its target. What it
+    // leaves invalid, such as `%zz` or a second `#`, has no spelling that is sure to mean the same.
+    const href = uriFormat(value) ? value : url.href;
+    return href.length <= HREF_MAX_LENGTH && uriFormat(href) ? href : undefined;
   } catch {
     return;
   }

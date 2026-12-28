@@ -1,4 +1,6 @@
+import { parseWikiConfig } from "@topik/core";
 import { describe, expect, test } from "vite-plus/test";
+import { parse } from "yaml";
 import { convertMintlifyNavigation } from "./navigation";
 
 const pages = new Set(["index", "quickstart", "guides/setup", "guides/deploy", "api/users"]);
@@ -204,5 +206,83 @@ describe("convertMintlifyNavigation", () => {
     expect(result.yaml).toBe(
       'id: "yes"\ntitle: "Yes"\nnavigation:\n  - type: group\n    title: "A: b #c"\n    children: []\n',
     );
+  });
+
+  describe("writes only what @topik/core accepts", () => {
+    const convertTab = (href: string) => {
+      const { yaml, warnings } = convertMintlifyNavigation(
+        "docs.json",
+        { name: "Acme", navigation: { tabs: [{ tab: "Blog", href }] } },
+        pages,
+      );
+      const [tab] = parseWikiConfig(parse(yaml ?? "")).navigation ?? [];
+      return { href: (tab as { href?: string } | undefined)?.href, warnings };
+    };
+
+    test.each([
+      ["https://example.com/a%20b?q=%E6%97%A5&r=1#top", undefined],
+      ["https://EXAMPLE.com:443/a/../b", undefined],
+      ["https://[::1]:8080/a", undefined],
+      ["https://example.com/日本語", "https://example.com/%E6%97%A5%E6%9C%AC%E8%AA%9E"],
+      ["https://example.com/%20é?q=é#é", "https://example.com/%20%C3%A9?q=%C3%A9#%C3%A9"],
+      ["https://例え.jp/", "https://xn--r8jz45g.jp/"],
+      ["https://x.com/{id}", "https://x.com/%7Bid%7D"],
+      ['https://x.com/"q', "https://x.com/%22q"],
+    ])("keeps the link %s", (href, encoded) => {
+      expect(convertTab(href)).toEqual({ href: encoded ?? href, warnings: [] });
+      // Both spellings are the same address to a browser.
+      expect(new URL(encoded ?? href).href).toBe(new URL(href).href);
+    });
+
+    test.each([
+      "https://x.com/a|b",
+      "https://x.com/?a[]=1",
+      "https://x.com/%zz",
+      "https://x.com/é%zz",
+      "https://x.com/#a#b",
+      "https://x.com:99999/",
+      `https://x.com/${"é".repeat(400)}`,
+      "/local",
+    ])("reports and drops the link %s", (href) => {
+      expect(convertTab(href)).toEqual({
+        href: undefined,
+        warnings: [
+          "navigation.tabs[0].href: only external http(s) URLs of at most 2048 characters are converted, with characters such as | and [ percent-encoded",
+        ],
+      });
+    });
+
+    test("reports and drops page paths over 512 characters", () => {
+      const longest = "a".repeat(512);
+      const tooLong = "b".repeat(513);
+      const { yaml, warnings } = convertMintlifyNavigation(
+        "docs.json",
+        { name: "Acme", navigation: { pages: [`/${longest}`, tooLong] } },
+        new Set([longest, tooLong]),
+      );
+      expect(parseWikiConfig(parse(yaml ?? "")).navigation).toEqual([longest]);
+      expect(warnings).toEqual([
+        `navigation.pages[1]: page "${"b".repeat(80)}…" is longer than 512 characters; not converted`,
+      ]);
+    });
+
+    test("titles, descriptions and nesting at their limits", () => {
+      let group: Record<string, unknown> = { group: "Deepest", pages: ["index"] };
+      for (let level = 0; level < 40; level++) group = { group: "\u0085\u2028: #", pages: [group] };
+      const name = `Acme ${"é".repeat(251)}`;
+      const { yaml, warnings } = convertMintlifyNavigation(
+        "docs.json",
+        {
+          name,
+          description: "\ud800\u007f\ufeff\n".repeat(256),
+          navigation: { tabs: [{ tab: "t".repeat(256), groups: [group] }] },
+        },
+        pages,
+      );
+      expect(parseWikiConfig(parse(yaml ?? "")).title).toBe(name);
+      expect(warnings).toEqual([
+        expect.stringContaining("nesting deeper than 32 levels is not converted"),
+      ]);
+    });
   });
 });

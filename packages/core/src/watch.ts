@@ -64,6 +64,8 @@ const isIgnoredRelativePath = (path: string) =>
 
 /** Default quiet period that coalesces bursts of filesystem notifications into one compile. */
 export const DEFAULT_WATCH_DEBOUNCE_MS = 100;
+/** Quiet periods to wait at most, in all, while edits keep invalidating compilations. */
+const MAX_QUIET_PERIODS = 10;
 /** Largest delay `setTimeout` honours; longer delays fire immediately instead. */
 const MAX_WATCH_DEBOUNCE_MS = 2 ** 31 - 1;
 
@@ -115,6 +117,8 @@ export async function watch(options: WatchOptions): Promise<Watcher> {
   let watchFailed = false;
   let running: Promise<void> | undefined;
   let debounceTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Resumes a compile loop that waits for the pending quiet period. */
+  let resumeDrain: (() => void) | undefined;
 
   // Public listeners are external code: a throwing listener must not change compile
   // state, skip other listeners, or escape into the compile loop or chokidar.
@@ -147,8 +151,37 @@ export async function watch(options: WatchOptions): Promise<Watcher> {
     dispatch(state);
   }
 
+  function endQuietPeriod() {
+    clearTimeout(debounceTimer);
+    debounceTimer = undefined;
+    resumeDrain?.();
+  }
+  /** Wait until edits pause, for at most `limitMs`. */
+  async function editsSettled(limitMs: number): Promise<void> {
+    // Even a timer without a delay would leave room for another edit.
+    if (limitMs <= 0) return endQuietPeriod();
+    if (debounceTimer) {
+      let limit: ReturnType<typeof setTimeout> | undefined;
+      await new Promise<void>((resolve) => {
+        resumeDrain = resolve;
+        limit = setTimeout(endQuietPeriod, Math.min(limitMs, MAX_WATCH_DEBOUNCE_MS));
+      });
+      clearTimeout(limit);
+      resumeDrain = undefined;
+    }
+  }
+
   async function drain() {
-    do {
+    // Shared by all retries, so that steady edits cannot stop compilation, or `watch()`, for ever.
+    // Time spent compiling does not count.
+    let waitLeft = debounceMs * MAX_QUIET_PERIODS;
+    for (let retry = false; ; retry = true) {
+      if (retry) {
+        const waitStart = performance.now();
+        await editsSettled(waitLeft);
+        waitLeft -= performance.now() - waitStart;
+        if (closed || watchFailed) return;
+      }
       const revision = requested;
       publish({ status: "compiling", diagnostics: [] });
       try {
@@ -191,7 +224,7 @@ export async function watch(options: WatchOptions): Promise<Watcher> {
         reportError(error, "Compilation failed");
       }
       if (revision === requested) return;
-    } while (!closed && !watchFailed);
+    }
   }
   function startCompile(): Promise<void> {
     if (closed || watchFailed) return Promise.resolve();
@@ -203,10 +236,10 @@ export async function watch(options: WatchOptions): Promise<Watcher> {
   function scheduleRecompile() {
     if (closed || watchFailed) return;
     requested++;
-    if (debounceTimer) clearTimeout(debounceTimer);
-    if (running) return;
+    clearTimeout(debounceTimer);
+    // Also armed during a compilation, whose loop then waits for it before it compiles again.
     debounceTimer = setTimeout(() => {
-      debounceTimer = undefined;
+      endQuietPeriod();
       void startCompile();
     }, debounceMs);
   }
@@ -228,7 +261,7 @@ export async function watch(options: WatchOptions): Promise<Watcher> {
   const closeFsWatcher = () => (fsClosing ??= fsWatcher.close());
   const close = async () => {
     closed = true;
-    if (debounceTimer) clearTimeout(debounceTimer);
+    endQuietPeriod();
     options.signal?.removeEventListener("abort", onAbort);
     const closing = closeFsWatcher();
     // Chokidar removes listeners synchronously, but in-flight I/O can still emit errors.
@@ -251,7 +284,7 @@ export async function watch(options: WatchOptions): Promise<Watcher> {
       closeFsWatcher().catch(() => {});
       fsWatcher.on("error", onWatchError);
     }
-    if (debounceTimer) clearTimeout(debounceTimer);
+    endQuietPeriod();
     publish({
       status: "error",
       diagnostics: [

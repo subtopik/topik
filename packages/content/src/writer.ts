@@ -13,7 +13,7 @@ import { gfmToMarkdown } from "./gfm.js";
 import { markWriterExtension } from "./markdown-marks.js";
 import { canonicalizeInlineMarks } from "./inline-marks.js";
 import { canonicalizeFootnotes } from "./footnotes.js";
-import { headingIdToMarkdown } from "./heading-ids.js";
+import { headingToMarkdown } from "./heading-ids.js";
 import { resourceWriterExtension } from "./resource-writer.js";
 import { referenceWriterExtension } from "./reference-writer.js";
 import { boundaryWhitespaceWriterExtension } from "./whitespace-writer.js";
@@ -421,7 +421,7 @@ const thematicBreak: Handle = (node: ThematicBreak, parent, state) => {
 };
 
 function writeMarkdown(tree: Root, registry: Registry, pinMarks: boolean): string {
-  return toMarkdown(tree, {
+  const written = toMarkdown(tree, {
     handlers: { blockquote, thematicBreak },
     extensions: [
       gfmToMarkdown(),
@@ -433,11 +433,13 @@ function writeMarkdown(tree: Root, registry: Registry, pinMarks: boolean): strin
       resourceWriterExtension(),
       referenceWriterExtension(),
       boundaryWhitespaceWriterExtension() as never,
-      headingIdToMarkdown(),
+      headingToMarkdown(tree as TreeNode),
     ],
     bullet: "-",
     listItemIndent: "one",
     incrementListMarker: true,
     fences: true,
   });
+  // A reader drops a byte order mark that starts the source, so text keeps it as a reference.
+  return written.replace(/^\uFEFF/u, "&#xfeff;");
 }

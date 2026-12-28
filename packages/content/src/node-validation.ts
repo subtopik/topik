@@ -190,7 +190,8 @@ export function nodeShapeProblem(value: unknown, registry: Registry): string | u
         type === "code" &&
         (!optionalString(node.lang) ||
           !optionalString(node.meta) ||
-          (node.meta != null && !node.lang))
+          // An empty string is the same as an absent language or metadata, as editors store it.
+          (node.meta && !node.lang))
       )
         return "Code language and metadata must fit one fence header";
       break;

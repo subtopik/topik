@@ -30,7 +30,7 @@ export type TopikAssetReferenceValidation =
 
 /** Validate the URL-facing portion of topik-asset-reference-v1 without filesystem access. */
 export function validateTopikAssetReference(reference: string): TopikAssetReferenceValidation {
-  if (containsUnsafeUnicode(reference) || reference.includes("\\")) {
+  if (hasUnsafeUrlCharacters(reference) || reference.includes("\\")) {
     return unsafe(reference);
   }
   if (reference.startsWith("asset:")) {
@@ -103,6 +103,19 @@ export function validateTopikAssetReference(reference: string): TopikAssetRefere
     return { valid: false, kind: "unsafe", failureKind: "local" };
   }
   return { valid: true, kind: "local", decodedPath };
+}
+
+/**
+ * Whether a URL holds a character that is invisible or changes how the text around it reads. A
+ * soft hyphen, ZWNJ or ZWJ is admitted after the host of an HTTP or HTTPS URL: Persian and Indic
+ * words need the joiners, none of them reorders text, and the URL parser percent-encodes them
+ * there, so the destination is that of the encoded spelling, which is admitted too. In a host the
+ * parser can drop them, and the link would lead somewhere other than it seems to.
+ */
+export function hasUnsafeUrlCharacters(url: string): boolean {
+  const [, origin, rest] = /^(https?:[/\\]*[^/?#\\]+)(.*)$/isu.exec(url) ?? [];
+  if (origin === undefined) return containsUnsafeUnicode(url);
+  return containsUnsafeUnicode(origin + rest.replace(/[\u00ad\u200c\u200d]/gu, "-"));
 }
 
 function unsafe(reference: string): TopikAssetReferenceValidation {

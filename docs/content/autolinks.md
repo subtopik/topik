@@ -60,6 +60,13 @@ does, so source admission refuses an `http:` destination with
 `TOPIK_EXTERNAL_REFERENCE_UNSAFE`, not with a link policy error. The plain text
 `http://example.com` is valid, because it is not a destination.
 
+External URLs in links, images, and cards cannot contain raw characters that are
+invisible or change the reading direction, such as a zero-width space or a
+bidirectional control. Percent-encode such a character, for example `%E2%80%8B`
+for a zero-width space. Zero-width joiners, non-joiners, and soft hyphens, which
+some addresses use inside words, are accepted after the host. None of these
+characters is accepted in the host.
+
 Images and downloadable files also follow the [asset rules](../resources/assets.md).
 Authors use local paths or HTTPS.
 

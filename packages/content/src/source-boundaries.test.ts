@@ -1,8 +1,10 @@
 import { describe, expect, test, vi } from "vite-plus/test";
 import {
+  compileTopikContent,
   extractTopikAssetOccurrences,
   formatTopikContent,
   rewriteTopikAssetOccurrences,
+  rewriteTopikNavigationReferences,
   validateTopikContent,
   type TopikContentConfig,
 } from "./index.js";
@@ -20,6 +22,17 @@ describe("source boundaries", () => {
       diagnostics: [{ id: "topik-content-limit", level: "error" }],
     });
   });
+
+  test("every source operation reports only the data limit", () => {
+    const source = "[^a]: x\n\n" + "[^a] ".repeat(20_000);
+    for (const result of [
+      formatTopikContent(source),
+      compileTopikContent(source),
+      rewriteTopikAssetOccurrences(source, () => undefined),
+      rewriteTopikNavigationReferences(source, () => undefined),
+    ])
+      expect(result).toMatchObject({ ok: false, diagnostics: [{ id: "topik-content-limit" }] });
+  }, 30_000);
 
   test.each([
     "javascript:alert(1)",

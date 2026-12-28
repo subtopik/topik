@@ -56,6 +56,11 @@ test.each([
   // Reserved embed names, shaped like a video ID, for a playlist and a channel's live stream.
   "https://www.youtube.com/embed/videoseries?list=PLabc",
   "https://www.youtube.com/embed/live_stream?channel=UCabc",
+  "https://www.youtube-nocookie.com/embed/videoseries/?list=PLabc",
+  "https://www.youtube.com/watch?v=videoseries",
+  "https://youtu.be/live_stream",
+  "https://www.youtube.com/shorts/videoseries",
+  "https://www.youtube.com/live/live_stream",
 ])("refuses %s", (url) => {
   expect(parseTopikYouTubeUrl(url)).toBeUndefined();
 });

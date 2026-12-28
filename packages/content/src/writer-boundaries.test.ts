@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vite-plus/test";
 import { parseDocument } from "./markdown.js";
+import { evaluateDocument } from "./evaluate.js";
 import { sameDocumentMeaning } from "./document-meaning.js";
 import { formatTopikContent } from "./format.js";
 import { compileTopikContent } from "./compile.js";
@@ -265,4 +266,75 @@ test("a reference written in full form before a colon is formatted in one pass",
       formatted: first.formatted,
     });
   }
+});
+
+describe("a heading with a line ending in a list item", () => {
+  test.each([
+    ["- a\n  # x&#10;y\n", "- a\n  # x&#xA;y\n"],
+    ["- a\n  ## _x&#10;y_ {% #id %}\n", "- a\n  ## _x&#xA;y_ {% #id %}\n"],
+    ["1. a\n   # &#10;y\n", "1. a\n   # &#xa;y\n"],
+    ["- [ ] a\n  # x&#10;&#10;y\n", "- [ ] a\n  # x&#xa;&#xa;y\n"],
+    // A paragraph that ends a nested container continues the same way.
+    ["- > a\n  # x&#10;y\n", "- > a\n  # x&#xA;y\n"],
+    ["- - a\n  # x&#10;y\n", "- - a\n  # x&#xA;y\n"],
+    ["- > [r]: /u\n  # x&#10;y\n", "- > [r]: /u\n  # x&#xA;y\n"],
+    // A table takes the next line as a row, in a loose list too.
+    ["- | a |\n  | - |\n  # x&#10;y\n", "- | a |\n  | - |\n  # x&#xA;y\n"],
+    // The item stays tight in a loose list, so that a second pass changes nothing.
+    ["- a\n  # x&#10;y\n\n- b\n", "- a\n  # x&#xA;y\n\n- b\n"],
+    ["- > a\n  # x&#10;y\n  b\n\n- c\n", "- > a\n  # x&#xA;y\n  b\n\n- c\n"],
+    [
+      "- a\n  # p&#10;q\n  | t |\n  | - |\n  # x&#10;y\n\n- b\n",
+      "- a\n  # p&#xA;q\n  | t |\n  | - |\n  # x&#xA;y\n\n- b\n",
+    ],
+    ["- | a |\n  | - |\n  # x&#10;y\n\n- b\n", "- | a |\n  | - |\n  # x&#xA;y\n\n- b\n"],
+  ])("keeps the ATX form of %j where setext text would continue the block before", (source, to) => {
+    roundtrip(source);
+    expect(formatTopikContent(source)).toMatchObject({ ok: true, formatted: to });
+    expect(rewriteTopikAssetOccurrences(source, () => undefined)).toMatchObject({
+      ok: true,
+      content: to,
+    });
+    expect(formatTopikContent(to)).toMatchObject({ ok: true, formatted: to });
+  });
+
+  test.each([
+    ["# x&#10;y\n", "x\ny\n=\n"],
+    ["> a\n# x&#10;y\n", "> a\n\nx\ny\n=\n"],
+    ["- # x&#10;y\n", "- x\n  y\n  =\n"],
+    ["- a\n\n  # x&#10;y\n", "- a\n\n  x\n  y\n  =\n"],
+    ["- [r]: /u\n  # x&#10;y\n", "- [r]: /u\n  x\n  y\n  =\n"],
+    ["- a\n  ### x&#10;y\n", "- a\n  ### x&#xA;y\n"],
+  ])("writes %j as before elsewhere", (source, to) => {
+    roundtrip(source);
+    expect(formatTopikContent(source)).toMatchObject({ ok: true, formatted: to });
+  });
+});
+
+describe("a byte order mark in text", () => {
+  test.each([
+    ["\ufeff\ufeffa", "&#xfeff;a\n"],
+    ["&#xfeff;a", "&#xfeff;a\n"],
+    ["\ufeff\ufeff", "&#xfeff;\n"],
+    ["\ufeff\ufeff\ufeffa", "&#xfeff;\ufeffa\n"],
+    ["\ufeff\ufeff# a", "&#xfeff;# a\n"],
+    ["\ufeff\ufeff**a**", "&#xfeff;**a**\n"],
+    // Only the mark that would start the source needs a reference.
+    ["\ufeffa", "a\n"],
+    ["> \ufeffa", "> \ufeffa\n"],
+    ["- \ufeffa", "- \ufeffa\n"],
+    ["a\n\n\ufeffb", "a\n\n\ufeffb\n"],
+    ["---\nt: b\n---\n\n\ufeffa", "---\nt: b\n---\n\n\ufeffa\n"],
+  ])("formats %j as %j", (source, to) => {
+    roundtrip(source);
+    expect(formatTopikContent(source)).toMatchObject({ ok: true, formatted: to });
+  });
+
+  test("is kept when a variable starts the evaluated document with it", () => {
+    const parsed = parseDocument("{% $v %}");
+    if (!parsed.ok) throw new Error("Parsing failed");
+    expect(evaluateDocument(parsed.document, { v: "\ufeff" })).toMatchObject({
+      children: [{ children: [{ type: "text", value: "\ufeff" }] }],
+    });
+  });
 });

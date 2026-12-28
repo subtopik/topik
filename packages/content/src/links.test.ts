@@ -1,5 +1,9 @@
 import { describe, expect, test } from "vite-plus/test";
+import { validateTopikAssetReference } from "./asset-reference-policy";
+import { compileTopikContent } from "./compile";
+import { formatTopikContent } from "./format";
 import { analyzeTopikContent, validateTopikHref } from "./links";
+import { validateTopikContent } from "./validate";
 import { representativeDiagnosticFiles } from "./test-fixtures/diagnostic-files";
 
 describe("Topik links", () => {
@@ -193,4 +197,64 @@ describe("Topik links", () => {
       expect(result.links).toEqual([expect.objectContaining({ file, href })]);
     },
   );
+});
+
+describe("invisible characters in external URLs", () => {
+  const forms: [string, (url: string) => string][] = [
+    ["link", (url) => `[a](${url})`],
+    ["autolink", (url) => `<${url}>`],
+    ["reference", (url) => `[a][r]\n\n[r]: ${url}`],
+    ["image", (url) => `![a](${url})`],
+    ["figure", (url) => `{% figure src="${url}" alt="a" /%}`],
+    ["card", (url) => `{% card title="a" href="${url}" /%}`],
+  ];
+
+  test.each(forms)("a %s admits joiners and soft hyphens only after the host", (_name, write) => {
+    for (const character of ["\u200c", "\u200d", "\u00ad"]) {
+      for (const url of [
+        `https://fa.example.com/wiki/a${character}b`,
+        `https://fa.example.com?q=a${character}b`,
+        `https://fa.example.com/#a${character}b`,
+        // The URL parser skips the extra slash, so the joiner is in the path.
+        `https:///fa.example.com/a${character}b`,
+      ]) {
+        const source = write(url);
+        expect(validateTopikContent(source).diagnostics, JSON.stringify(source)).toEqual([]);
+        const compiled = compileTopikContent(source);
+        if (!compiled.ok) throw new Error("Expected valid content");
+        expect(JSON.stringify(compiled.tree)).toContain(url);
+        const formatted = formatTopikContent(source);
+        if (!formatted.ok) throw new Error("Expected formattable content");
+        expect(formatted.formatted).toContain(url);
+        // The destination is the one the encoded spelling names.
+        expect(new URL(url).href).toBe(
+          new URL(url.replace(character, encodeURIComponent(character))).href,
+        );
+      }
+      for (const url of [
+        `https://exa${character}mple.com/a`,
+        `https://us${character}er@example.com/a`,
+        `https:///exa${character}mple.com/a`,
+      ])
+        expect(validateTopikContent(write(url)).ok, JSON.stringify(url)).toBe(false);
+    }
+  });
+
+  test.each(forms)("a %s refuses other invisible characters and says why", (_name, write) => {
+    for (const character of ["\u202e", "\u2066", "\u200b", "\u2060", "\ufeff", "\u{e0041}"]) {
+      const result = validateTopikContent(write(`https://example.com/a${character}b`));
+      expect(result.diagnostics, JSON.stringify(character)).toHaveLength(1);
+      expect(result.diagnostics[0].message).toMatch(/invisible .*percent-encode/u);
+      expect(
+        validateTopikContent(write(`https://example.com/a${encodeURIComponent(character)}b`)).ok,
+      ).toBe(true);
+    }
+  });
+
+  test("a joiner between the halves of a surrogate pair does not hide them", () => {
+    for (const character of ["\u200c", "\u200d", "\u00ad"])
+      expect(
+        validateTopikAssetReference(`https://example.com/\ud83d${character}\ude00`).valid,
+      ).toBe(false);
+  });
 });

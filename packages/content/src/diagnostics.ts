@@ -47,6 +47,8 @@ const TOPIK_LINK_DIAGNOSTIC_MESSAGES: Readonly<Record<string, string>> = {
   "link-scheme-unsupported": "Link scheme is unsupported.",
   "link-url-credentials": "Link URL credentials are not supported.",
   "link-url-invalid": "Link target is not a valid URL reference.",
+  "link-url-invisible":
+    "Link URL contains an invisible or unsupported character; remove it, or percent-encode it after the host.",
   "link-url-protocol-relative": "Protocol-relative link targets are not supported.",
 };
 
@@ -54,7 +56,8 @@ const TOPIK_CONTENT_DIAGNOSTIC_MESSAGES: Readonly<Record<string, string>> = {
   ...TOPIK_LINK_DIAGNOSTIC_MESSAGES,
   TOPIK_ASSET_PATH_INVALID: "Local Asset reference is not canonical.",
   TOPIK_ASSET_REFERENCE_MALFORMED: "Asset reference has an invalid generated name.",
-  TOPIK_EXTERNAL_REFERENCE_UNSAFE: "External Asset reference requires credential-free HTTPS.",
+  TOPIK_EXTERNAL_REFERENCE_UNSAFE:
+    "External URL must be valid, credential-free HTTPS without invisible characters; percent-encode them after the host.",
   "attribute-missing-required": "A required attribute is missing.",
   "attribute-type-invalid": "An attribute has an invalid type.",
   "attribute-undefined": "An attribute is not supported.",

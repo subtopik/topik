@@ -125,6 +125,10 @@ test("merges adjacent text nodes while retaining an explicit empty title", () =>
 test("writes a code node whose language or metadata is an empty string", () => {
   for (const [header, expected] of [
     [{ lang: "" }, "```\nx\n```\n"],
+    [{ lang: "", meta: "" }, "```\nx\n```\n"],
+    [{ lang: null, meta: "" }, "```\nx\n```\n"],
+    [{ meta: "" }, "```\nx\n```\n"],
+    [{ lang: "", meta: null }, "```\nx\n```\n"],
     [{ lang: "js", meta: "" }, "```js\nx\n```\n"],
   ] as const) {
     const document = {
@@ -133,5 +137,15 @@ test("writes a code node whose language or metadata is an empty string", () => {
     } as ContentDocument;
     expect(validateDocument(document)).toEqual([]);
     expect(writeDocument(document)).toBe(expected);
+  }
+});
+
+test("refuses metadata without a language, absent or empty", () => {
+  for (const lang of [undefined, null, ""]) {
+    const document = {
+      type: "root",
+      children: [{ type: "code", value: "x", lang, meta: "title" }],
+    } as ContentDocument;
+    expect(validateDocument(document)).toHaveLength(1);
   }
 });

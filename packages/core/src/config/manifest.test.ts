@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vite-plus/test";
 import { parseSafeConfigurationYaml } from "../compile/config";
-import { parseTopikManifest } from "./manifest";
+import { parseTopikManifest, TOPIK_MANIFEST_LIMITS } from "./manifest";
 
 describe("manifest data parsing", () => {
   test("accepts minimal, ordered and empty manifests", () => {
@@ -33,7 +33,10 @@ describe("manifest data parsing", () => {
     ["custom tag", "version: 1\nnamespace: example/project\nsources: [!executable {}]"],
     ["recursive alias", "version: 1\nnamespace: example/project\nsources: &a [*a]"],
     ["complex mapping key", "? [version]\n: 1\nsources: []"],
-    ["deep nesting", "[".repeat(40) + "0" + "]".repeat(40)],
+    [
+      "deep nesting",
+      "[".repeat(TOPIK_MANIFEST_LIMITS.maxDepth) + "0" + "]".repeat(TOPIK_MANIFEST_LIMITS.maxDepth),
+    ],
     ["oversized input", "#".repeat(1_048_577)],
   ])("rejects %s", (_label, raw) => {
     expect(() => parseSafeConfigurationYaml(raw)).toThrow();

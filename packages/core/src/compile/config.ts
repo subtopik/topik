@@ -6,7 +6,7 @@ import {
   readPortableAssetFileInSession,
   type PortableReadSession,
 } from "../assets/files";
-import { hasLoneSurrogate, parseStrictTopikJson } from "../assets/json";
+import { hasLoneSurrogate, parseStrictTopikJson, TopikJsonDepthError } from "../assets/json";
 import { isConfigurationPath, TOPIK_MANIFEST_LIMITS } from "../config/manifest";
 import { PublicCompileError } from "./public-errors";
 
@@ -30,9 +30,12 @@ export async function readOptionalConfigFileWithPath(
   return undefined;
 }
 
-function parseConfigurationText(path: string, raw: string): unknown {
-  return path.endsWith(".json")
-    ? parseStrictTopikJson(raw.replace(/^\uFEFF/u, ""), 32)
+class ConfigurationDepthError extends Error {}
+
+/** Parse YAML or JSON configuration text with the same limits. */
+export function parseConfigurationText(raw: string, json: boolean): unknown {
+  return json
+    ? parseStrictTopikJson(raw.replace(/^\uFEFF/u, ""), TOPIK_MANIFEST_LIMITS.maxDepth)
     : parseSafeConfigurationYaml(raw);
 }
 
@@ -45,9 +48,16 @@ export async function readExactConfigFile(
   if (!isConfigurationPath(path)) throw new PublicCompileError("config-invalid", path);
   const raw = await readConfigurationText(dir, path, session);
   try {
-    return { path: posix.basename(path), value: parseConfigurationText(path, raw) };
-  } catch {
-    throw new PublicCompileError("config-parse-failed", path);
+    return {
+      path: posix.basename(path),
+      value: parseConfigurationText(raw, path.endsWith(".json")),
+    };
+  } catch (error) {
+    const tooDeep =
+      error instanceof ConfigurationDepthError || error instanceof TopikJsonDepthError;
+    throw new PublicCompileError("config-parse-failed", path, {
+      reason: tooDeep ? "nested-too-deeply" : undefined,
+    });
   }
 }
 
@@ -100,14 +110,19 @@ export function parseSafeConfigurationYaml(raw: string): unknown {
     uniqueKeys: false,
     strict: true,
   });
+  // The parser recurses, and reports this error when nesting would overflow the stack.
+  if (document.errors.some((error) => error.code === "RESOURCE_EXHAUSTION"))
+    throw new ConfigurationDepthError("YAML exceeds maximum depth");
   if (document.errors.length || document.warnings.length) throw new Error("Invalid YAML");
-  const pending = [{ node: document.contents, depth: 0 }];
+  // As in the JSON parser, the root is at depth 1.
+  const pending = [{ node: document.contents, depth: 1 }];
   while (pending.length) {
     const entry = pending.pop();
     if (!entry) break;
     const { node, depth } = entry;
-    if (depth > TOPIK_MANIFEST_LIMITS.maxDepth || isAlias(node))
-      throw new Error("Unsupported YAML structure");
+    if (depth > TOPIK_MANIFEST_LIMITS.maxDepth)
+      throw new ConfigurationDepthError("YAML exceeds maximum depth");
+    if (isAlias(node)) throw new Error("Unsupported YAML structure");
     if (
       isNode(node) &&
       node.tag &&

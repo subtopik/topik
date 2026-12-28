@@ -37,9 +37,9 @@ import {
 import { parseWikiConfig } from "../config/wiki";
 import { collectionGuideFilter, parseCollectionConfig } from "../config/collection";
 import { parseCourseConfig } from "../config/course";
-import { parseSafeConfigurationYaml } from "../compile/config";
+import { parseConfigurationText } from "../compile/config";
 import { validateResources } from "../validate";
-import { serializeTopikJson, parseStrictTopikJson } from "../assets/json";
+import { serializeTopikJson } from "../assets/json";
 import { generateAutomaticAssetName } from "../assets/asset";
 import { validateTopikPathSet } from "../assets/path";
 import { resolveWikiNavigation } from "../wiki-navigation";
@@ -291,9 +291,7 @@ function checkUndeclaredConfiguration(file: SourceTreeFile): void {
   let parsed: unknown;
   try {
     const raw = decodeSource(file.bytes);
-    parsed = file.path.endsWith(".json")
-      ? parseStrictTopikJson(raw.replace(/^\uFEFF/u, ""), TOPIK_MANIFEST_LIMITS.maxDepth)
-      : parseSafeConfigurationYaml(raw);
+    parsed = parseConfigurationText(raw, file.path.endsWith(".json"));
   } catch {
     if (!discovered) return;
     failure(

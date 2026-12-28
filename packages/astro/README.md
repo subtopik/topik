@@ -104,6 +104,9 @@ references in entry bodies. Each loader exposes its current compiled snapshot:
 
 The integration serves payloads from memory in development and in server output.
 A build also writes them to `blobs/` in the static (client) output directory.
+With `trailingSlash: "always"`, Astro's server redirects a payload URL to the form
+with a slash, and the integration serves it there. A host that serves the client
+directory first answers without the redirect.
 
 | Response header       | Value                                                                                                                                       |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |

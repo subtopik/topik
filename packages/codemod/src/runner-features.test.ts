@@ -185,6 +185,25 @@ describe("navigation", () => {
     expect(pages).toEqual(["Deploy", "Home", "Quickstart", "Setup"]);
   });
 
+  test("writes a wiki.yaml at the nesting limit that @topik/core compiles", async () => {
+    let group: unknown = { group: "Level 32", pages: ["page-32"] };
+    for (let level = 31; level > 0; level--)
+      group = { group: `Level ${level}`, pages: [`page-${level}`, group] };
+    for (let level = 1; level <= 32; level++)
+      await writeFile(join(dir, `page-${level}.mdx`), `# Page ${level}\n`);
+    await writeFile(
+      join(dir, "docs.json"),
+      JSON.stringify({ name: "Deep", navigation: { groups: [group] } }),
+    );
+
+    const summary = await runMintlify({ dir, dryRun: false, keepExtension: false });
+    expect(summary.navigation).toMatchObject({ changed: true, warnings: [] });
+
+    const { diagnostics, resources } = await compileWiki({ dir });
+    expect(diagnostics).toEqual([]);
+    expect(resources.filter((resource) => resource.type === "WikiPage")).toHaveLength(32);
+  });
+
   test("dry runs and diffs plan wiki.yaml without writing it", async () => {
     await writeMintlifySite();
     const dry = await runMintlify({ dir, dryRun: true, keepExtension: false });

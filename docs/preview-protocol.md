@@ -277,6 +277,10 @@ the filesystem error; editing source alone does not recover the watcher.
 In the library, the underlying filesystem watcher is released immediately, but
 you must still call `close()`.
 
+When watching cannot start, for example because the system limit on file watches
+is reached, there is no state to publish: `watch()` rejects, and `topik dev` exits
+with a message that says so.
+
 ## The `watch()` API
 
 `watch()` in `@topik/core` is the in-process producer behind `topik dev`.

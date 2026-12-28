@@ -169,6 +169,7 @@ const COMPILATION_OUTPUT_ERRORS = {
   "ancestor-collision": "compilation-output-collision",
   "not-owned": "compilation-output-not-owned",
   "ancestor-unsafe": "compilation-output-ancestor-unsafe",
+  "parent-not-writable": "compilation-output-parent-not-writable",
   "platform-unsupported": "compilation-output-platform-unsupported",
   "publication-failed": "compilation-publication-failed",
 } as const satisfies Record<OutputPublicationErrorReason, string>;

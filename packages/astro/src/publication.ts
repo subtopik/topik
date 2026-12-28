@@ -107,6 +107,8 @@ const ASSET_PUBLICATION_MESSAGES: Readonly<Record<OutputPublicationErrorReason, 
   "ancestor-collision": "output contains a link or non-directory ancestor",
   "not-owned": "output target contents are unsafe: it is not a previous digest snapshot",
   "ancestor-unsafe": "output has an unsafe or unresolvable ancestor",
+  "parent-not-writable":
+    "output directory is not writable, or its disk is full; check its permissions and free space",
   "platform-unsupported":
     "publication requires Linux: this platform cannot provide descriptor-anchored output containment",
   "publication-failed": "publication failed after moving the previous snapshot aside",

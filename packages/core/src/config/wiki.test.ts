@@ -305,4 +305,51 @@ describe("navigation depth", () => {
       "Navigation must not nest more than 32 levels",
     );
   });
+
+  /** A group without a title inside `levels - 1` valid groups. */
+  const untitled = (levels: number) => {
+    let node: unknown = { type: "group", children: ["start"] };
+    for (let level = 1; level < levels; level++)
+      node = { type: "group", title: "Group", children: [node] };
+    return { id: "docs", title: "Docs", navigation: [node] };
+  };
+  const failure = (config: unknown): Error => {
+    try {
+      parseWikiConfig(config);
+    } catch (error) {
+      return error as Error;
+    }
+    throw new Error("The configuration was accepted");
+  };
+
+  test("describes a mistake in the innermost group briefly", () => {
+    // Checked at 8 levels first: at 32, a message that doubles with each level never finishes.
+    expect(failure(untitled(8)).message.length).toBeLessThan(200_000);
+    const started = performance.now();
+    const { message } = failure(untitled(32));
+    expect(performance.now() - started).toBeLessThan(2_500);
+    expect(message.length).toBeLessThan(2_000_000);
+    expect(message).toContain('"title"');
+  });
+
+  // The compiler reports the path of the first issue as the field.
+  test.each([
+    ["a missing title", { type: "group" }, "invalid_union", []],
+    ["an unknown field", { type: "page", slug: "a", extra: 1 }, "unrecognized_keys", []],
+    ["an unknown type", { type: "section", title: "A" }, "invalid_union", []],
+    ["an invalid page path", "Not Valid", "invalid_format", []],
+    ["an invalid slug", { type: "page", slug: "Not Valid" }, "invalid_format", ["slug"]],
+    ["an invalid tab link", { type: "tab", title: "A", href: "x" }, "invalid_union", []],
+    ["an invalid link", { type: "link", title: "A", href: "x" }, "custom", ["href"]],
+    [
+      "a tab with a slug and a link",
+      { type: "tab", title: "A", slug: "a", href: "https://example.com" },
+      "invalid_union",
+      [],
+    ],
+  ])("reports %s with a stable code and path", (_case, node, code, path) => {
+    expect(failure({ id: "docs", title: "Docs", navigation: [node] })).toMatchObject({
+      issues: [{ code, path: ["navigation", 0, ...path] }],
+    });
+  });
 });

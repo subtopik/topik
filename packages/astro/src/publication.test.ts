@@ -1,6 +1,16 @@
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -88,6 +98,22 @@ describe("Astro static Asset publication", () => {
     );
     expect(await readdir(outside)).toEqual([]);
   });
+
+  // Modes do not restrict root, or directories on Windows.
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "explains that the output directory is not writable",
+    async () => {
+      const outputPath = join(root, "read-only");
+      await mkdir(outputPath);
+      await chmod(outputPath, 0o555);
+      await expect(
+        publishDigestSnapshot(outputUrl(outputPath), snapshot("blocked")),
+      ).rejects.toThrow(
+        "Topik Asset output directory is not writable, or its disk is full; check its permissions and free space",
+      );
+      expect(await readdir(outputPath)).toEqual([]);
+    },
+  );
 
   test("rejects a symlinked digest target without following or changing its destination", async () => {
     const output = outputUrl(join(root, "target-link"));

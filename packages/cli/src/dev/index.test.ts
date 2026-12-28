@@ -932,6 +932,31 @@ describe("dev command", () => {
     },
   );
 
+  test("explains that watching the source files could not start", async () => {
+    // Polling would not use `fs.watch`.
+    vi.stubEnv("CHOKIDAR_USEPOLLING", "false");
+    vi.spyOn(fs, "watch").mockImplementation(() => {
+      throw Object.assign(new Error(`ENOSPC: no space left, watch '${dir}'`), { code: "ENOSPC" });
+    });
+    syncBuiltinESMExports();
+    let failure: unknown;
+    try {
+      failure = await startDevServer({ dir, port: 0 }).then(
+        (started) => void (runningServer = started),
+        (error: unknown) => error,
+      );
+    } finally {
+      vi.unstubAllEnvs();
+      vi.mocked(fs.watch).mockRestore();
+      syncBuiltinESMExports();
+    }
+
+    expect(formatPublicCliError(failure)).toBe(
+      "Dev server could not watch the source files. Check that every source directory is readable and that the system limit on file watches is not reached, then run topik dev again.",
+    );
+    expect(failure).toMatchObject({ id: "dev-watch-failed", cause: { code: "ENOSPC" } });
+  });
+
   test("applies the --links policy to preview compilations and prints their warnings", async () => {
     await writeFile(join(dir, "intro.md"), "# Intro\n\n[Missing](#missing)\n");
     vi.spyOn(console, "log").mockImplementation(() => undefined);

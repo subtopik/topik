@@ -69,6 +69,26 @@ describe.skipIf(!existsSync(builtCli) && !inCI)("built topik binary", () => {
     dir = undefined;
   });
 
+  test("prints a long report in full before a failing exit", async () => {
+    dir = await mkdtemp(join(tmpdir(), "topik-cli-report-"));
+    const invalid = { apiVersion: "v1", type: "Wiki", name: "docs", spec: { title: 1 } };
+    await writeFile(join(dir, "wikis.jsonl"), `${JSON.stringify(invalid)}\n`.repeat(2000));
+
+    const failure = await execFileAsync(
+      process.execPath,
+      [builtCli, "validate", join(dir, "wikis.jsonl"), "--json"],
+      { maxBuffer: 16 * 1024 * 1024 },
+    ).then(
+      () => undefined,
+      (error: { code: number; stdout: string }) => error,
+    );
+
+    expect(failure?.code).toBe(1);
+    // Longer than a pipe holds.
+    expect(failure?.stdout.length).toBeGreaterThan(128 * 1024);
+    expect(JSON.parse(failure?.stdout ?? "")).toMatchObject({ valid: false, resources: 2000 });
+  });
+
   async function runBuilt(args: string[], prependCli = true) {
     try {
       const { stdout, stderr } = await execFileAsync(

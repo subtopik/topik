@@ -104,6 +104,12 @@ Standard remark directives (`:name`, `::name`, `:::name`) are a separate syntax
 and work alongside tags. GFM and other Markdown features come from their own
 plugins.
 
+GFM autolink literals, which `remark-gfm` enables, read a bare `https://` or `www.`
+URL up to the next whitespace, including a tag written directly after it. This is
+reported as `tag-placement-invalid`. Put a space before the tag, or write the URL
+in angle brackets: `<https://example.com/>{% badge /%}`. Bare email addresses end
+before a tag.
+
 ## Optional expression syntax
 
 Set `{ expressions: true }` to enable variables and conditions:
@@ -241,22 +247,22 @@ entries with a `message`, a stable `id`, and, when available, a one-based `line`
 and `column`. Invalid declarations and unsupported writer inputs throw ordinary
 errors.
 
-| ID                                                        | Problem                                                 |
-| --------------------------------------------------------- | ------------------------------------------------------- |
-| `missing-closing`                                         | An opened tag is never closed                           |
-| `missing-opening`                                         | A closing tag does not match the innermost open tag     |
-| `tag-unterminated`                                        | A tag marker lacks its closing `%}`                     |
-| `tag-name-invalid`                                        | A tag has no valid lowercase name                       |
-| `attribute-syntax-invalid`                                | Malformed attribute syntax, escape, or unquoted value   |
-| `attribute-value-invalid`                                 | A literal attribute contains a control character        |
-| `duplicate-attribute`                                     | An attribute appears more than once                     |
-| `tag-closing-invalid`                                     | A closing tag has attributes or a self-closing slash    |
-| `tag-undefined`                                           | A tag name is not declared                              |
-| `tag-placement-invalid`                                   | A block tag appears inline, or an inline tag as a block |
-| `tag-content-limit`                                       | A structural limit is exceeded                          |
-| `topik-else-placement`, `topik-else-syntax`               | A misplaced or repeated `else`, or not `{% else /%}`    |
-| `topik-expression-invalid`, `topik-conditional-placement` | Invalid `if` source, or a block `if` inside text        |
-| `topik-variable-path`, `topik-variable-placement`         | An invalid variable path, or a variable outside text    |
+| ID                                                        | Problem                                               |
+| --------------------------------------------------------- | ----------------------------------------------------- |
+| `missing-closing`                                         | An opened tag is never closed                         |
+| `missing-opening`                                         | A closing tag does not match the innermost open tag   |
+| `tag-unterminated`                                        | A tag marker lacks its closing `%}`                   |
+| `tag-name-invalid`                                        | A tag has no valid lowercase name                     |
+| `attribute-syntax-invalid`                                | Malformed attribute syntax, escape, or unquoted value |
+| `attribute-value-invalid`                                 | A literal attribute contains a control character      |
+| `duplicate-attribute`                                     | An attribute appears more than once                   |
+| `tag-closing-invalid`                                     | A closing tag has attributes or a self-closing slash  |
+| `tag-undefined`                                           | A tag name is not declared                            |
+| `tag-placement-invalid`                                   | Misplaced block or inline tag, or a tag in a bare URL |
+| `tag-content-limit`                                       | A structural limit is exceeded                        |
+| `topik-else-placement`, `topik-else-syntax`               | A misplaced or repeated `else`, or not `{% else /%}`  |
+| `topik-expression-invalid`, `topik-conditional-placement` | Invalid `if` source, or a block `if` inside text      |
+| `topik-variable-path`, `topik-variable-placement`         | An invalid variable path, or a variable outside text  |
 
 Template syntax reports the `topik-template-syntax`, `topik-variable-path`,
 `topik-template-control`, `topik-code-template-structure`, and

@@ -26,7 +26,14 @@ import type {
   TopikLinkRenderer,
   TopikLinkResolver,
 } from "../core/components";
-import { useTopikLinkHandler, useTopikLinkRenderer, useTopikLinkResolver } from "../core/context";
+import {
+  useResolvedTopikLink,
+  useResolveLinkOnce,
+  useTopikLinkHandler,
+  useTopikLinkRenderer,
+  useTopikLinkResolver,
+  type ResolvedTopikLink,
+} from "../core/context";
 import { footnoteAnchor, footnoteBackrefs, footnoteNumber } from "../core/components";
 import { CodeBlockView } from "./code-block";
 import { TopikTablist } from "./tablist";
@@ -129,7 +136,7 @@ function resolveSafeHref(
   try {
     resolvedTarget = alreadyResolved ? target : resolveLink?.(target);
   } catch {
-    return undefined;
+    resolvedTarget = undefined;
   }
   if (resolvedTarget === undefined && parseTopikResourceReference(target) === null) {
     resolvedTarget = target;
@@ -142,7 +149,17 @@ function resolveSafeHref(
     : undefined;
 }
 
-function createLinkClickHandler(target: string, handleNavigate?: TopikLinkHandler) {
+/** The URL `onNavigateLink` receives: the authored one, except for resolved references. */
+function navigationTarget(
+  link: ResolvedTopikLink | undefined,
+  target: string,
+  resolvedTarget: string,
+): string | undefined {
+  if (link) return link.destination;
+  return parseTopikResourceReference(target) === null ? target : resolvedTarget;
+}
+
+function createLinkClickHandler(target: string | undefined, handleNavigate?: TopikLinkHandler) {
   return function handleClick(event: MouseEvent<HTMLAnchorElement>) {
     if (!target || event.defaultPrevented || event.button !== 0) return;
     if (event.metaKey || event.altKey || event.ctrlKey || event.shiftKey) return;
@@ -188,7 +205,6 @@ export function TopikColumn({ children }: TopikComponentProps) {
 }
 
 export function TopikCard({
-  __topikResolvedHref,
   children,
   href,
   icon,
@@ -202,24 +218,27 @@ export function TopikCard({
     renderLink,
     resolveLink,
   });
+  const link = useResolvedTopikLink(href);
   const target = stringAttribute(href);
   const label = stringAttribute(title);
   const heading = (
     <>
       {icon ? <span className="topik-card__icon">{stringAttribute(icon)}</span> : null}
-      <span className="topik-card__title">{label?.trim() ? label : target}</span>
+      <span className="topik-card__title">
+        {label?.trim() ? label : (link?.destination ?? target)}
+      </span>
     </>
   );
   let navigation = heading;
   if (target) {
-    const resolvedTarget = resolveSafeHref(target, linkResolver, __topikResolvedHref === true);
+    const resolvedTarget = resolveSafeHref(target, linkResolver, link !== undefined);
     if (resolvedTarget) {
       const linkProps = {
         children: heading,
         className: "topik-card__link",
         href: resolvedTarget,
         onClick: createLinkClickHandler(
-          parseTopikResourceReference(target) === null ? target : resolvedTarget,
+          navigationTarget(link, target, resolvedTarget),
           handleNavigate,
         ),
       };
@@ -474,7 +493,6 @@ export function TopikImage({ alt, src, title }: TopikComponentProps) {
 }
 
 export function TopikLink({
-  __topikResolvedHref,
   children,
   href,
   onNavigateLink,
@@ -487,18 +505,16 @@ export function TopikLink({
     renderLink,
     resolveLink,
   });
+  const link = useResolvedTopikLink(href);
   const target = stringAttribute(href) ?? "";
-  const resolvedTarget = resolveSafeHref(target, linkResolver, __topikResolvedHref === true);
+  const resolvedTarget = resolveSafeHref(target, linkResolver, link !== undefined);
 
   if (!resolvedTarget) return <>{children}</>;
 
   const linkProps = {
     children,
     href: resolvedTarget,
-    onClick: createLinkClickHandler(
-      parseTopikResourceReference(target) === null ? target : resolvedTarget,
-      handleNavigate,
-    ),
+    onClick: createLinkClickHandler(navigationTarget(link, target, resolvedTarget), handleNavigate),
     title: stringAttribute(title),
   };
   return <>{linkRenderer ? linkRenderer(linkProps) : <a {...linkProps} />}</>;
@@ -761,12 +777,15 @@ function createSlot(kind: TopikSlotKind, Component: TopikComponent): TopikCompon
     case "link":
       return function TopikNavigationSlot(props: TopikComponentProps) {
         const options = useContext(TopikSlotOptionsContext);
+        const resolveLink = useResolveLinkOnce(
+          options?.resolveLink ?? (props.resolveLink as TopikLinkResolver | undefined),
+        );
         return (
           <Component
             {...props}
             onNavigateLink={options?.onNavigateLink ?? props.onNavigateLink}
             renderLink={options?.renderLink ?? props.renderLink}
-            resolveLink={options?.resolveLink ?? props.resolveLink}
+            resolveLink={resolveLink}
           />
         );
       };

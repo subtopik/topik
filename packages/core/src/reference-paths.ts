@@ -15,6 +15,18 @@ export function resolveSourceReferencePath(
   return result.ok ? result.value.path : undefined;
 }
 
+/**
+ * Several declared sources can read one file, each as its own page. A link means the page of the
+ * linking document's own source; other sources count only when that source has no candidate.
+ */
+export function preferOwnSource<T>(
+  candidates: readonly T[],
+  isOwnSource: (candidate: T) => boolean,
+): readonly T[] {
+  const own = candidates.filter(isOwnSource);
+  return own.length > 0 ? own : candidates;
+}
+
 /** A complete regular-file tree also proves every directory containing those files. */
 export function sourcePathInventory(files: Iterable<string>): ReadonlySet<string> {
   const paths = new Set<string>();

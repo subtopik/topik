@@ -389,3 +389,70 @@ test.each(["wiki", "course", "collection"] as const)(
     });
   },
 );
+
+test.each(["wiki", "course", "collection"] as const)(
+  "%s keeps links to pages that another source reads too",
+  async (kind) => {
+    const pages = ["home", "files/index"];
+    const value = `${body}\n[File](./files/index.md#landing)\n\n[Stem](./files/index#landing)\n`;
+    const config = {
+      id: "docs",
+      title: "Docs",
+      ...(kind === "wiki"
+        ? { navigation: pages }
+        : kind === "course"
+          ? {
+              slug: "docs",
+              modules: [{ id: "basics", title: "Basics", slug: "basics", pages }],
+            }
+          : { include: ["home.md", "files/*.md"] }),
+    };
+    const project = await readSourceProject({
+      tree: [
+        file(
+          ".topik.yaml",
+          JSON.stringify({
+            version: 1,
+            namespace: "folders",
+            sources: [
+              { kind: "collection", config: "docs/another.yaml" },
+              { kind, config: "docs/config.yaml" },
+            ],
+          }),
+        ),
+        file("docs/config.yaml", JSON.stringify(config)),
+        file("docs/another.yaml", 'id: another\ntitle: Another\ninclude: ["files/*.md"]\n'),
+        file("docs/home.md", frontmatter("home", value)),
+        // One ID cannot name a Guide in both collections.
+        file(
+          "docs/files/index.md",
+          kind === "collection" ? "# Landing\n" : frontmatter("landing", "# Landing\n"),
+        ),
+      ],
+    });
+    const compiled = getPage(project.compilation.resources);
+    const target = kind === "collection" ? "guide/docs-files" : `${kind}-page/landing`;
+    expect(compiled.spec.content.value.split(`ref://${target}`)).toHaveLength(5);
+    const key = `${compiled.type}/home`;
+    for (const edited of [value, compiled.spec.content.value]) {
+      const desired = structuredClone(project.compilation.resources);
+      getPage(desired).spec.content.value = `${edited}\nMore text.\n`;
+      const result = await planSourceUpdates({
+        project,
+        expectedTreeDigest: project.treeDigest,
+        packageCohort: cohort,
+        desiredResources: desired,
+        operations: [{ kind: "update", resource: key }],
+        authority: authority(project),
+        ...contexts(project, kind, key),
+      });
+      expect(result.ok, JSON.stringify(result)).toBe(true);
+      if (!result.ok) return;
+      expect(result.plan.derivedRepairs).toEqual([]);
+      expect(result.plan.changes.map(({ path }) => path)).toEqual(["docs/home.md"]);
+      expect(
+        decodeSource(result.plan.candidate.tree.find(({ path }) => path === "docs/home.md")!.bytes),
+      ).toBe(frontmatter("home", `${value}\nMore text.\n`));
+    }
+  },
+);

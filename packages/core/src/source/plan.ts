@@ -597,6 +597,8 @@ interface ReferenceScope {
   /** Resources whose resource references were restored to source spelling. */
   readonly referenceRepairKeys: Set<string>;
   sourceDirectory(key: string): string;
+  /** Whether another document is declared by the same source as the document `key`. */
+  ownSource(key: string): (page: Resource) => boolean;
   /** Whether a reference names a file or folder rather than a page. */
   nonPageReference(
     resource: WritableDocument,
@@ -889,21 +891,23 @@ function createReferenceScope(
     ...[...paths].filter(([key]) => desired.has(key)).map(([, path]) => path),
     ...plannedMedia.map(({ path }) => path),
   ]);
-  const sourceDirectory = (key: string) => {
-    const document = originalDocumentsByKey.get(key);
-    if (document) return document.directory;
-    const creation = input.operations.find(
+  const sourceConfig = (key: string) =>
+    originalDocumentsByKey.get(key)?.config ??
+    input.operations.find(
       (operation): operation is Extract<SourceResourceOperation, { kind: "create" }> =>
         operation.resource === key && operation.kind === "create",
-    );
-    return provenanceOf(project, creation?.config)?.directory ?? "";
-  };
+    )?.config;
+  const sourceDirectory = (key: string) =>
+    originalDocumentsByKey.get(key)?.directory ??
+    provenanceOf(project, sourceConfig(key))?.directory ??
+    "";
   return {
     originalInventory,
     currentInventory,
     referenceDocuments: new Map(project.documents.map((document) => [document.resource, document])),
     referenceRepairKeys: new Set(),
     sourceDirectory,
+    ownSource: (key) => (page) => sourceConfig(resourceKey(page)) === sourceConfig(key),
     nonPageReference(resource, reference, hasSavedTarget) {
       const key = resourceKey(resource);
       const document = originalDocumentsByKey.get(key);
@@ -934,6 +938,7 @@ function prepareReferenceDocuments(state: PlanState, scope: ReferenceScope): voi
       state.desired,
       scope.originalInventory,
       scope.currentInventory,
+      scope.ownSource(key),
     );
     if (prepared) scope.referenceDocuments.set(key, prepared);
   }
@@ -1028,6 +1033,7 @@ function planCourseRepairs(state: PlanState, scope: ReferenceScope): void {
               desired,
               scope.currentInventory,
               `CoursePage/${current?.page.page}`,
+              scope.ownSource(key),
             ),
         )
       )
@@ -1125,6 +1131,7 @@ function planWikiRepairs(state: PlanState, scope: ReferenceScope): void {
               desired,
               scope.currentInventory,
               `WikiPage/${after?.page.page}`,
+              scope.ownSource(key),
             ),
           fail: (failure) => {
             switch (failure) {
@@ -1179,6 +1186,7 @@ function restoreReferenceRepairs(state: PlanState, scope: ReferenceScope): void 
       state.base,
       state.desired,
       scope.currentInventory,
+      scope.ownSource(key),
     );
     if (restored.repairs.length) {
       state.derivedRepairs.push(...restored.repairs);
@@ -1550,6 +1558,7 @@ function planDocumentOperation(
         state.base,
         state.desired,
         scope.currentInventory,
+        scope.ownSource(op.resource),
       ).content,
       scope.referenceRepairKeys.has(op.resource),
       next.type === "Guide" && hasCollectionTags(state.configs.get(config!)),

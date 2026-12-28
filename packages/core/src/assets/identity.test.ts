@@ -5,6 +5,7 @@ import type { Guide } from "@topik/schema/guide/v1";
 import type { WikiPage } from "@topik/schema/wiki-page/v1";
 import type { Resource } from "../resource";
 import { parseAssetBlobUri, parseGeneratedAssetName } from "./asset";
+import { TOPIK_ASSET_LIMITS } from "./constants";
 import {
   createTopikAssetSemanticRecord,
   createTopikMaterializationRecord,
@@ -207,6 +208,25 @@ describe("exact Asset materialization inventory", () => {
       ok: false,
       diagnostics: [{ id: "TOPIK_ASSET_INVENTORY_INCOMPLETE" }],
     });
+  });
+
+  test("limits an Asset descriptor more strictly than other resources", () => {
+    // A size within the limit reaches the comparison with the actual resources.
+    for (const [resource, maximum] of [
+      [`Asset/${asset.name}`, TOPIK_ASSET_LIMITS.maxDescriptorBytes],
+      ["Guide/guide", TOPIK_ASSET_LIMITS.maxResourceBytes],
+    ] as const)
+      for (const [size, id] of [
+        [maximum, "TOPIK_ASSET_INVENTORY_INCOMPLETE"],
+        [maximum + 1, "TOPIK_ASSET_SCHEMA_INVALID"],
+      ] as const) {
+        const record = mutableRecord();
+        record.resources.find((entry) => entry.resource === resource)!.size = size;
+        expect(validateTopikMaterializationRecord(record)).toMatchObject({
+          ok: false,
+          diagnostics: [{ id }],
+        });
+      }
   });
 
   test("requires complete canonical semantic mappings without orphaned Assets", () => {

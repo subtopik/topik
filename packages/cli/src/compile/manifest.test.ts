@@ -5,6 +5,7 @@ import { afterEach, expect, test, vi } from "vite-plus/test";
 import { ManifestSourceError } from "@topik/core";
 import { compile } from "./index";
 import { formatPublicCliError } from "../errors";
+import { validate } from "../validate";
 
 const roots: string[] = [];
 afterEach(async () => {
@@ -75,6 +76,41 @@ test("manifest produces one generation and failures preserve prior output", asyn
     "semantic.json",
   ]);
   expect(await readFile(join(dir, "docs", "index.md"), "utf8")).toBe("# Docs");
+});
+
+test("output with a resource over 1 MiB is validated and replaced by the next compile", async () => {
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  const dir = await mkdtemp(join(tmpdir(), "topik-manifest-cli-"));
+  roots.push(dir);
+  await writeFile(join(dir, "wiki.yaml"), "id: docs\ntitle: Docs\nnavigation: [index]");
+  await writeFile(
+    join(dir, ".topik.yaml"),
+    "version: 1\nnamespace: example/project\nsources: [{kind: wiki, config: wiki.yaml}]",
+  );
+  const options = {
+    dir,
+    format: "json" as const,
+    dryRun: false,
+    validate: true,
+    links: "error" as const,
+  };
+  const output = join(dir, ".topik");
+  const validateOutput = (
+    validate as unknown as {
+      handler: (options: { path: string; graph: boolean; content: boolean }) => Promise<void>;
+    }
+  ).handler;
+  // U+0001 is one byte in the source and six in JSON.
+  const line = `${"\u0001".repeat(99)}\n`;
+  for (const lines of [9_999, 9_998]) {
+    await writeFile(join(dir, "index.md"), `\`\`\`\n${line.repeat(lines)}\`\`\`\n`);
+    await handler(options);
+    const { resources } = JSON.parse(await readFile(join(output, "materialization.json"), "utf8"));
+    expect(Math.max(...resources.map(({ size }: { size: number }) => size))).toBeGreaterThan(
+      lines * 594,
+    );
+    await validateOutput({ path: output, graph: true, content: true });
+  }
 });
 
 test("manifest diagnostics show safe entry, kind, and root-relative config", () => {

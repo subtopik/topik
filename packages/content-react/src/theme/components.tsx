@@ -38,6 +38,7 @@ import {
 } from "../core/context";
 import { footnoteAnchor, footnoteBackrefs, footnoteNumber } from "../core/components";
 import { CodeBlockView } from "./code-block";
+import { watchFragment } from "./fragment";
 import { TopikTablist } from "./tablist";
 import { TopikVideo } from "./video";
 import { TopikYouTube } from "./youtube";
@@ -313,17 +314,6 @@ export function TopikCodeTab({ children }: TopikComponentProps) {
   return <>{children}</>;
 }
 
-/** The element a URL fragment names, decoded like browsers do for fragment navigation. */
-function fragmentTarget(document: Document): Element | null {
-  const hash = document.defaultView?.location.hash.slice(1);
-  if (!hash) return null;
-  try {
-    return document.getElementById(decodeURIComponent(hash));
-  } catch {
-    return document.getElementById(hash);
-  }
-}
-
 export function TopikAccordion({ children, id, open, title }: TopikComponentProps) {
   const initiallyOpen = booleanAttribute(open);
   const [expanded, setExpanded] = useState(initiallyOpen);
@@ -339,13 +329,9 @@ export function TopikAccordion({ children, id, open, title }: TopikComponentProp
     const details = ref.current;
     const view = details?.ownerDocument.defaultView;
     if (!details || !view) return;
-    const reveal = () => {
-      const target = fragmentTarget(details.ownerDocument);
-      if (target && details.contains(target)) setExpanded(true);
-    };
-    reveal();
-    view.addEventListener("hashchange", reveal);
-    return () => view.removeEventListener("hashchange", reveal);
+    return watchFragment(view, (target) => {
+      if (details.contains(target)) setExpanded(true);
+    });
   }, []);
   return (
     <details

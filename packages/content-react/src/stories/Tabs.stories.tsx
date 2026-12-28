@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect } from "storybook/test";
-import { TopikTab, TopikTabs } from "../theme/components";
+import { expect, waitFor } from "storybook/test";
+import { TopikAccordion, TopikTab, TopikTabs } from "../theme/components";
 
 const meta = {
   title: "Content React/Tabs",
@@ -42,5 +42,46 @@ export const KeyboardNavigation: Story = {
     await expect(canvas.getByRole("tabpanel")).toHaveTextContent(
       "Write your content in Topik Markdown.",
     );
+  },
+};
+export const RepeatedFragmentLink: Story = {
+  render: () => (
+    <>
+      {/* Storybook sets <base target="_parent">, which would take the link out of the canvas. */}
+      <a href="#repeated-target" target="_self">
+        Go to the target
+      </a>
+      <div style={{ height: "200vh" }} />
+      <TopikTabs>
+        <TopikTab title="First">First panel.</TopikTab>
+        <TopikTab title="Second">
+          <TopikAccordion title="More">
+            <h2 id="repeated-target">Repeated target</h2>
+          </TopikAccordion>
+        </TopikTab>
+      </TopikTabs>
+      <div style={{ height: "200vh" }} />
+    </>
+  ),
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    const view = canvasElement.ownerDocument.defaultView!;
+    const link = canvas.getByRole("link", { name: "Go to the target" });
+    const expectTarget = () =>
+      waitFor(async () => {
+        const target = canvas.getByRole("heading", { name: "Repeated target" });
+        await expect(target).toBeVisible();
+        await expect(Math.abs(target.getBoundingClientRect().top)).toBeLessThan(100);
+      });
+    try {
+      await userEvent.click(link);
+      await expectTarget();
+      await userEvent.click(canvas.getByText("More"));
+      await userEvent.click(canvas.getByRole("tab", { name: "First" }));
+      view.scrollTo(0, 0);
+      await userEvent.click(link);
+      await expectTarget();
+    } finally {
+      view.history.replaceState(null, "", view.location.pathname + view.location.search);
+    }
   },
 };

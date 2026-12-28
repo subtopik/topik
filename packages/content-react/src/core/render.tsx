@@ -22,6 +22,7 @@ import {
   type PreviewAssetAdapter,
 } from "./preview-assets";
 import { PreviewMedia } from "./preview-media";
+import { ResolvedTopikLinkProvider, type ResolvedTopikLink } from "./context";
 import {
   getTopikComponents,
   type TopikAssetResolver,
@@ -152,10 +153,17 @@ export function renderTrustedTopikTree(
         </PreviewMedia>
       );
     }
-    return React.createElement(
+    const element = React.createElement(
       component,
       { ...node.attributes, ...taskMarkerLabel(node), ...questionRole(node), key: elementKey },
       ...children,
+    );
+    if (!isLinkName(node.name)) return element;
+    // Always wrapped, so a resolver that comes or goes does not remount the link.
+    return (
+      <ResolvedTopikLinkProvider key={elementKey} link={resolvedLinks.get(node)}>
+        {element}
+      </ResolvedTopikLinkProvider>
     );
   }
   return render(resolved);
@@ -212,7 +220,18 @@ interface ResolveTopikAssetReferencesOptions {
   onNavigationDiagnostic?: (diagnostic: TopikNavigationResolutionDiagnostic) => void;
 }
 
-/** Resolve and sanitize only schema-declared browser-facing references. */
+/** Links whose destination is resolved. Kept outside the tree, where attributes could forge it. */
+const resolvedLinks = new WeakMap<ContentTag, ResolvedTopikLink>();
+
+function isLinkName(name: string): boolean {
+  return name === "TopikLink" || name === "TopikCard";
+}
+
+/**
+ * Resolve and sanitize only schema-declared browser-facing references. The result remembers its
+ * resolved links only as the same objects. Render a serialized copy without `resolveLink`, in the
+ * options or a provider, or its links resolve again.
+ */
 export function resolveTopikAssetReferences<T>(
   value: T,
   resolveAsset?: TopikAssetResolver,
@@ -224,11 +243,16 @@ export function resolveTopikAssetReferences<T>(
   if (!isContentTag(value)) return value;
 
   const attributes = { ...value.attributes };
+  // Set when the tree went through this function before; a changed href starts over.
+  let link = resolvedLinks.get(value);
+  if (link?.href !== attributes.href) link = undefined;
   const slots = renderedReferenceSlots(value.name);
   for (const definition of slots) {
     const { attribute } = definition;
     if (!Object.hasOwn(attributes, attribute)) continue;
     const reference = attributes[attribute];
+    // A resolver may return URLs that authors may not write, such as http: ones.
+    if (attribute === "href" && link !== undefined && isSafeResolvedLink(reference)) continue;
     if (
       attribute === "href" &&
       typeof reference === "string" &&
@@ -243,12 +267,7 @@ export function resolveTopikAssetReferences<T>(
           resolved = undefined;
         }
       }
-      if (
-        parsed === null ||
-        typeof resolved !== "string" ||
-        usesReservedAssetScheme(resolved) ||
-        validateTopikBrowserHref(resolved).length > 0
-      ) {
+      if (parsed === null || !isSafeResolvedLink(resolved)) {
         delete attributes[attribute];
         options.onLinkDiagnostic?.({
           id:
@@ -263,8 +282,7 @@ export function resolveTopikAssetReferences<T>(
         });
       } else {
         attributes[attribute] = resolved;
-        // The application resolver already ran; themed components must not apply it again.
-        attributes.__topikResolvedHref = true;
+        link = { href: resolved, destination: resolved };
       }
       continue;
     }
@@ -334,13 +352,49 @@ export function resolveTopikAssetReferences<T>(
       });
     } else {
       attributes[attribute] = resolved;
+      if (slot === "link.href") link = { href: resolved };
     }
   }
-  return new ContentTag(
+  if (
+    link === undefined &&
+    options.resolveLink &&
+    isLinkName(value.name) &&
+    typeof attributes.href === "string"
+  ) {
+    link = resolveOrdinaryLink(attributes.href, options.resolveLink);
+    if (link.href === undefined) delete attributes.href;
+    else attributes.href = link.href;
+  }
+  const tag = new ContentTag(
     value.name,
     attributes,
     value.children.map((child) => resolveTopikAssetReferences(child, resolveAsset, options)),
-  ) as T;
+  );
+  if (link) resolvedLinks.set(tag, link);
+  return tag as T;
+}
+
+/** Without an answer from the resolver, an ordinary link keeps its already validated URL. */
+function resolveOrdinaryLink(
+  destination: string,
+  resolveLink: TopikLinkResolver,
+): ResolvedTopikLink {
+  let resolved: string | undefined;
+  try {
+    resolved = resolveLink(destination);
+  } catch {
+    resolved = undefined;
+  }
+  if (resolved === undefined) resolved = destination;
+  return { href: isSafeResolvedLink(resolved) ? resolved : undefined, destination };
+}
+
+function isSafeResolvedLink(href: unknown): href is string {
+  return (
+    typeof href === "string" &&
+    !usesReservedAssetScheme(href) &&
+    validateTopikBrowserHref(href).length === 0
+  );
 }
 
 function malformedReference(

@@ -69,12 +69,14 @@ export function useTopikAssetResolver(): TopikAssetResolver | undefined {
   return useContext(TopikContentContext)?.resolveAsset;
 }
 
+/** Inside a rendered link or card, the handler reports that link's URL as authored. */
 export function useTopikLinkHandler(): TopikLinkHandler | undefined {
-  return useContext(TopikContentContext)?.onNavigateLink;
+  return useAuthoredLinkHandler(useContext(TopikContentContext)?.onNavigateLink);
 }
 
+/** Inside a rendered link or card, the resolver returns that link's resolved URL unchanged. */
 export function useTopikLinkResolver(): TopikLinkResolver | undefined {
-  return useContext(TopikContentContext)?.resolveLink;
+  return useResolveLinkOnce(useContext(TopikContentContext)?.resolveLink);
 }
 
 export function useTopikLinkRenderer(): TopikLinkRenderer | undefined {
@@ -83,6 +85,74 @@ export function useTopikLinkRenderer(): TopikLinkRenderer | undefined {
 
 export function useTopikContentContextValue(): TopikContentContextValue | undefined {
   return useContext(TopikContentContext);
+}
+
+/** @internal The renderer's resolution of one link or card. */
+export interface ResolvedTopikLink {
+  /** The browser URL the component receives, or undefined when the resolver returned an unsafe one. */
+  href?: string;
+  /** The URL for `onNavigateLink`; resolved asset URLs have none. */
+  destination?: string;
+}
+
+// Context, not a prop: it reaches a themed component inside a custom one that forwards only
+// `href`, never reaches the DOM, and content cannot forge it.
+const ResolvedTopikLinkContext = createContext<ResolvedTopikLink | undefined>(undefined);
+
+/** @internal A component, because a server component cannot render a bare context provider. */
+export function ResolvedTopikLinkProvider({
+  children,
+  link,
+}: {
+  children: ReactNode;
+  link?: ResolvedTopikLink;
+}) {
+  return (
+    <ResolvedTopikLinkContext.Provider value={link}>{children}</ResolvedTopikLinkContext.Provider>
+  );
+}
+
+/** @internal The enclosing link's resolution, when `href` is what the renderer passed to it. */
+export function useResolvedTopikLink(href: unknown): ResolvedTopikLink | undefined {
+  const link = useContext(ResolvedTopikLinkContext);
+  return link?.href === href ? link : undefined;
+}
+
+/** @internal Keep a custom component from resolving the URL it received a second time. */
+export function useResolveLinkOnce(
+  resolveLink: TopikLinkResolver | undefined,
+): TopikLinkResolver | undefined {
+  const link = useContext(ResolvedTopikLinkContext);
+  const isResolved = link !== undefined;
+  const resolved = link?.href;
+  return useMemo(
+    () =>
+      resolveLink === undefined || !isResolved
+        ? resolveLink
+        : // Without a URL, the resolver returned an unsafe one; it is not asked again.
+          (href: string) => (href === resolved ? href : resolveLink(href)),
+    [resolveLink, isResolved, resolved],
+  );
+}
+
+/** @internal Let a custom component pass the URL it received to `onNavigateLink`. */
+export function useAuthoredLinkHandler(
+  onNavigateLink: TopikLinkHandler | undefined,
+): TopikLinkHandler | undefined {
+  const link = useContext(ResolvedTopikLinkContext);
+  const isResolved = link !== undefined;
+  const resolved = link?.href;
+  const destination = link?.destination;
+  return useMemo(() => {
+    if (!onNavigateLink || !isResolved || resolved === destination) return onNavigateLink;
+    return (href, event) => {
+      if (href !== resolved) return onNavigateLink(href, event);
+      // A resolved asset has no destination: the browser opens it. A rejected link has no URL.
+      return resolved === undefined || destination === undefined
+        ? false
+        : onNavigateLink(destination, event);
+    };
+  }, [onNavigateLink, isResolved, resolved, destination]);
 }
 
 const TopikRenderedColorSchemeContext = createContext<TopikColorScheme | undefined>(undefined);

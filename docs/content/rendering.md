@@ -578,13 +578,17 @@ export function PublishedArticle({ source }: { source: string }) {
 }
 ```
 
-`resolveLink` receives every link destination and returns a browser URL or
-`undefined`:
+`resolveLink` receives every authored link and card destination once, including
+in-page `#` fragments, and returns a browser URL or `undefined`:
 
-| Destination     | Return a URL                     | Return `undefined`               |
-| --------------- | -------------------------------- | -------------------------------- |
-| `ref://` target | The link uses it, if permitted.  | The link is unresolved.          |
-| Ordinary URL    | The link uses the rewritten URL. | The link keeps its authored URL. |
+| Destination     | Return a URL                                   | Return `undefined` or throw      |
+| --------------- | ---------------------------------------------- | -------------------------------- |
+| `ref://` target | The link uses it, if permitted.                | The link is unresolved.          |
+| Ordinary URL    | The link uses the rewritten URL, if permitted. | The link keeps its authored URL. |
+
+An ordinary link whose rewritten URL is unsafe keeps its text but is not a link.
+The hook does not receive generated footnote links or the URLs that
+`resolveAsset` returns.
 
 Content without resource references does not need the hook.
 
@@ -607,15 +611,19 @@ Where to pass the hook:
 - `renderTopikMarkdown`, `renderTopikContent` and `renderTrustedTopikTree` accept
   it in their options.
 
-References resolve before custom components and `renderLink` adapters receive
-their props, and server rendering emits the resolved URL. Modified clicks and
+Destinations resolve before custom components and `renderLink` adapters receive
+their props, so a custom `TopikLink` or `TopikCard` uses its `href` as it is.
+Server rendering emits the resolved URL. Modified clicks and
 opening a link in a new tab therefore work. Two other hooks act after
 resolution, and neither replaces `resolveLink` for a resource reference:
 
 - `renderLink` selects the navigation component.
 - `onNavigateLink` handles ordinary client navigation. Its `href` argument is
   the authored destination for an ordinary link and the resolved browser URL for
-  a `ref://` link.
+  a `ref://` link. It does not run for links to resolved assets, which the
+  browser opens itself. A custom component can call the `onNavigateLink` prop or
+  `useTopikLinkHandler()` with the `href` it received; the hook still gets the
+  authored destination.
 
 ### Resolve links from route metadata
 

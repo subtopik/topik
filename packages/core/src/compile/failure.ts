@@ -54,6 +54,7 @@ const KIND_BY_ID: Record<PublicCompileErrorId, CompileFailureKind> = {
   "frontmatter-invalid": "content",
   "document-encoding-invalid": "content",
   "document-too-large": "content",
+  "resource-too-large": "content",
   "guide-name-invalid": "content",
   "guide-duplicate": "content",
   // The catalogue of reference targets is supplied by the calling program, not the author.
@@ -89,8 +90,10 @@ const ENVIRONMENT_REASON: Record<PublicCompileErrorReason, boolean> = {
 export function classifyCompileFailure(error: unknown): CompileFailureClassification {
   if (error instanceof PublicCompileError) {
     const environment = error.reason !== undefined && ENVIRONMENT_REASON[error.reason];
+    // A Wiki's navigation comes from its configuration; any other resource from a document.
+    const navigation = error.id === "resource-too-large" && error.field === "navigation";
     return {
-      kind: environment ? "environment" : KIND_BY_ID[error.id],
+      kind: environment ? "environment" : navigation ? "configuration" : KIND_BY_ID[error.id],
       id: error.id,
       ...(error.reason === undefined ? {} : { reason: error.reason }),
       ...(error.location === undefined ? {} : { location: error.location }),

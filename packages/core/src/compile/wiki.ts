@@ -12,6 +12,7 @@ import { parseWikiConfig, WIKI_PAGE_NAME_HASH_LENGTH, type WikiNavNode } from ".
 import { parsePageMetadata } from "../config/source-metadata";
 import { validateResources } from "../validate";
 import { compileAssetResourcesInSession, type AssetCompilationOptions } from "./assets";
+import { TOPIK_ASSET_LIMITS } from "../assets/constants";
 import { createPortableReadSession, type PortableReadSession } from "../assets/files";
 import { createContentMemo, type ContentMemo } from "./content-memo";
 import type { CompileResourceDiscovery } from "./guide";
@@ -223,6 +224,14 @@ export async function discoverWiki(
     },
   };
 
+  // Navigation is written with page names, paths and indentation, so it can outgrow its
+  // configuration many times. `JSON.stringify` writes the same text but for the final LF.
+  if (
+    Buffer.byteLength(JSON.stringify(wikiResource, null, 2)) >= TOPIK_ASSET_LIMITS.maxResourceBytes
+  )
+    throw new PublicCompileError("resource-too-large", options.configFile ?? loadedConfig.path, {
+      field: "navigation",
+    });
   resources.push(wikiResource);
 
   return {

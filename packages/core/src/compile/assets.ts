@@ -53,7 +53,7 @@ import {
 import { validateTopikPath, validateTopikPathSet } from "../assets/path";
 import { validateResources, type ValidationError } from "../validate";
 import { createContentMemo, type ContentMemo } from "./content-memo";
-import type { PublicCompileErrorReason } from "./public-errors";
+import { PublicCompileError, type PublicCompileErrorReason } from "./public-errors";
 
 export type ContentBearingResource = CoursePage | Guide | WikiPage;
 
@@ -524,10 +524,16 @@ async function compileAssetResourcesWithReader(
     .sort((left, right) => compareUtf8(left.path, right.path));
   const semantic = createTopikAssetSemanticRecord(resolvedAssets, mappings);
   const materialization = createTopikMaterializationRecord(
-    resources.map((resource) => ({
-      resource,
-      bytes: new TextEncoder().encode(serializeTopikJson(resource)),
-    })),
+    resources.map((resource) => {
+      const bytes = new TextEncoder().encode(serializeTopikJson(resource));
+      if (bytes.byteLength > TOPIK_ASSET_LIMITS.maxResourceBytes)
+        throw new PublicCompileError(
+          "resource-too-large",
+          sourcePaths.get(resourceKey(resource)),
+          resource.type === "Wiki" ? { field: "navigation" } : undefined,
+        );
+      return { resource, bytes };
+    }),
     payloads.map((payload) => ({
       path: payload.path,
       bytes: payload.bytes,

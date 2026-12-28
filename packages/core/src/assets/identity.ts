@@ -282,7 +282,12 @@ function isMaterializationRecordV1(
         hasExactKeys(entry, ["path", "resource", "sha256", "size"]) &&
         typeof entry.resource === "string" &&
         typeof entry.path === "string" &&
-        validInventorySize(entry.size, TOPIK_ASSET_LIMITS.maxDescriptorBytes) &&
+        validInventorySize(
+          entry.size,
+          entry.resource.startsWith("Asset/")
+            ? TOPIK_ASSET_LIMITS.maxDescriptorBytes
+            : TOPIK_ASSET_LIMITS.maxResourceBytes,
+        ) &&
         isSha256(entry.sha256),
     ) &&
     value.payloads.every(

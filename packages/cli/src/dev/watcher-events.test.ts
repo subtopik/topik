@@ -98,16 +98,18 @@ describe("dev server and its watcher", () => {
     return socket;
   }
 
-  // Larger than the kernel's socket buffers, so the first event cannot be written completely.
-  const large = () => state(1, { sessionId: "x".repeat(32 * 1024 * 1024) });
+  // Larger than the kernel's socket buffers on Linux and macOS. Windows accepts one write of any
+  // size, so there a second or third state can also be on its way before the client reads.
+  const sessionId = "x".repeat(8 * 1024 * 1024);
+  const large = (sequence: number) => state(sequence, { sessionId });
 
   test("sends a slow client the newest state once it reads again", async () => {
-    fake.state = large();
+    fake.state = large(1);
     const client = await connectPaused();
-    for (let sequence = 2; sequence <= 20; sequence++) publish(state(sequence));
+    for (let sequence = 2; sequence <= 20; sequence++) publish(large(sequence));
     // The client stays paused across event loop turns, so these states are held back too.
     await new Promise((resolve) => setTimeout(resolve, 50));
-    for (let sequence = 21; sequence <= 40; sequence++) publish(state(sequence));
+    for (let sequence = 21; sequence <= 40; sequence++) publish(large(sequence));
 
     const chunks: Buffer[] = [];
     let tail = "";
@@ -124,17 +126,19 @@ describe("dev server and its watcher", () => {
     await vi.waitFor(() => expect(tail).toContain('"sequence":42,'));
 
     const received = Buffer.concat(chunks).toString("latin1");
-    expect(received.match(/event: preview-state\n/gu)).toHaveLength(4);
-    expect([...received.matchAll(/"sequence":(\d+),/gu)].map((match) => match[1])).toEqual([
-      "1",
-      "40",
-      "41",
-      "42",
-    ]);
+    const sequences = [...received.matchAll(/"sequence":(\d+),/gu)].map((match) =>
+      Number(match[1]),
+    );
+    expect(received.match(/event: preview-state\n/gu)).toHaveLength(sequences.length);
+    expect(sequences).toEqual([...sequences].sort((a, b) => a - b));
+    expect(sequences[0]).toBe(1);
+    expect(sequences.slice(-3)).toEqual([40, 41, 42]);
+    // One state in progress and the newest one, at most twice more for the two bursts above.
+    expect(sequences.length).toBeLessThanOrEqual(7);
   });
 
   test("stops listening when a slow client disconnects with a state waiting", async () => {
-    fake.state = large();
+    fake.state = large(1);
     const client = await connectPaused();
     const listening = fake.listeners.size;
     publish(state(2));

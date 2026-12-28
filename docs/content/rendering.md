@@ -621,7 +621,9 @@ resolution, and neither replaces `resolveLink` for a resource reference:
 - `onNavigateLink` handles ordinary client navigation. Its `href` argument is
   the authored destination for an ordinary link and the resolved browser URL for
   a `ref://` link. It does not run for links to resolved assets, which the
-  browser opens itself.
+  browser opens itself. A custom component can call the `onNavigateLink` prop or
+  `useTopikLinkHandler()` with the `href` it received; the hook still gets the
+  authored destination.
 
 ### Resolve links from route metadata
 

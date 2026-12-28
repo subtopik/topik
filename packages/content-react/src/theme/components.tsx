@@ -27,6 +27,7 @@ import type {
   TopikLinkResolver,
 } from "../core/components";
 import {
+  useAuthoredLinkHandler,
   useResolvedTopikLink,
   useResolveLinkOnce,
   useTopikLinkHandler,
@@ -777,13 +778,16 @@ function createSlot(kind: TopikSlotKind, Component: TopikComponent): TopikCompon
     case "link":
       return function TopikNavigationSlot(props: TopikComponentProps) {
         const options = useContext(TopikSlotOptionsContext);
+        const onNavigateLink = useAuthoredLinkHandler(
+          options?.onNavigateLink ?? (props.onNavigateLink as TopikLinkHandler | undefined),
+        );
         const resolveLink = useResolveLinkOnce(
           options?.resolveLink ?? (props.resolveLink as TopikLinkResolver | undefined),
         );
         return (
           <Component
             {...props}
-            onNavigateLink={options?.onNavigateLink ?? props.onNavigateLink}
+            onNavigateLink={onNavigateLink}
             renderLink={options?.renderLink ?? props.renderLink}
             resolveLink={resolveLink}
           />

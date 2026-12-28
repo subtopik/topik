@@ -4,8 +4,8 @@ import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import type { TopikComponentProps } from "../core/components";
-import { TopikContentProvider, useTopikLinkResolver } from "../core/context";
+import type { TopikComponentProps, TopikLinkHandler } from "../core/components";
+import { TopikContentProvider, useTopikLinkHandler, useTopikLinkResolver } from "../core/context";
 import {
   compileTopikContent,
   renderTopikContent,
@@ -175,6 +175,56 @@ describe.each(entryPoints)("link resolution through %s", (_name, render) => {
     expect(onNavigateLink.mock.calls.map(([href]) => href)).toEqual(["/docs"]);
   });
 
+  it("gives onNavigateLink the authored destination from custom components", () => {
+    const onNavigateLink = vi.fn((_href: string) => true);
+    const results: unknown[] = [];
+    function Custom({ children, href, onNavigateLink: fromProp }: TopikComponentProps) {
+      const fromHook = useTopikLinkHandler();
+      return (
+        <button
+          onClick={(event) => {
+            const click = event as unknown as Parameters<TopikLinkHandler>[1];
+            for (const handler of [fromProp as TopikLinkHandler | undefined, fromHook]) {
+              if (!handler) continue;
+              results.push(handler(href as string, click));
+              handler("/other", click);
+            }
+          }}
+        >
+          {children}
+        </button>
+      );
+    }
+    const buttons = (source: string) => {
+      const dom = mount(
+        <TopikContentProvider onNavigateLink={onNavigateLink}>
+          {render(source, {
+            components: { TopikLink: Custom, TopikCard: Custom },
+            resolveAsset: () => "/assets/x.pdf",
+            resolveLink: (href) => (href.startsWith("ref:") ? "/guides/g" : prefix(href)),
+          })}
+        </TopikContentProvider>,
+      );
+      for (const button of dom.querySelectorAll("button")) act(() => button.click());
+      act(() => root?.unmount());
+      dom.remove();
+      const handled = new Set(onNavigateLink.mock.calls.map(([href]) => href));
+      onNavigateLink.mockClear();
+      return [handled, new Set(results.splice(0))];
+    };
+    expect(buttons("[a](/docs)")).toEqual([new Set(["/docs", "/other"]), new Set([true])]);
+    expect(buttons('{% card title="c" href="/docs" /%}')).toEqual([
+      new Set(["/docs", "/other"]),
+      new Set([true]),
+    ]);
+    expect(buttons("[r](ref://guide/g)")).toEqual([
+      new Set(["/guides/g", "/other"]),
+      new Set([true]),
+    ]);
+    // Not handled, so the component leaves the asset to the browser.
+    expect(buttons(`[pdf](asset:${assetName})`)).toEqual([new Set(["/other"]), new Set([false])]);
+  });
+
   it.each([
     [
       "throws",
@@ -307,8 +357,88 @@ describe("link resolution of trusted trees", () => {
     expect(hrefs(element)).toEqual(["/en/x", "/assets/x.pdf"]);
   });
 
+  it.each(["TopikLink", "TopikCard"])("keeps the resolved URL of a %s on a second pass", (name) => {
+    const resolveLink = vi.fn((href: string) =>
+      href === "/none" ? undefined : "http://localhost:3000/test",
+    );
+    const onDiagnostic = vi.fn();
+    const diagnostics = {
+      onAssetDiagnostic: onDiagnostic,
+      onLinkDiagnostic: onDiagnostic,
+      onNavigationDiagnostic: onDiagnostic,
+    };
+    const tree = resolveTopikAssetReferences(
+      ["/x", "ref://guide/g", "/none"].map((href) => new ContentTag(name, { href }, ["x"])),
+      undefined,
+      { resolveLink },
+    );
+    const element = renderTrustedTopikTree(tree, {
+      components: { TopikLink, TopikCard },
+      resolveLink,
+      ...diagnostics,
+    });
+    expect(hrefs(element)).toEqual([
+      "http://localhost:3000/test",
+      "http://localhost:3000/test",
+      "/none",
+    ]);
+    expect(resolveLink).toHaveBeenCalledTimes(3);
+    expect(onDiagnostic).not.toHaveBeenCalled();
+  });
+
+  it.each(["/assets/x.pdf", "https://cdn.example.com/x.pdf?v=1", "files/x.pdf"])(
+    "keeps the resolved asset URL %s on a second pass",
+    (url) => {
+      const tree = resolveTopikAssetReferences(
+        new ContentTag("TopikLink", { href: `asset:${assetName}` }, ["x"]),
+        () => url,
+      );
+      const options = { components: { TopikLink }, resolveLink: prefix };
+      expect(hrefs(renderTrustedTopikTree(tree, options))).toEqual([url]);
+    },
+  );
+
+  it.each(["TopikLink", "TopikCard"])("checks a %s changed after the first pass", (name) => {
+    const change = (href: string) => {
+      const tree = resolveTopikAssetReferences(
+        new ContentTag(name, { href: "/x" }, ["x"]),
+        undefined,
+        { resolveLink: prefix },
+      );
+      tree.attributes.href = href;
+      return hrefs(
+        renderTrustedTopikTree(tree, {
+          components: { TopikLink, TopikCard },
+          resolveLink: prefix,
+        }),
+      );
+    };
+    expect(change("javascript:alert(1)")).toEqual([]);
+    expect(change("/changed")).toEqual(["/en/changed"]);
+  });
+
   it("rejects the marker in authored source", () => {
     const source = '{% card title="c" href="/y" __topikResolvedHref=true /%}';
     expect(compileTopikContent(source).ok).toBe(false);
   });
+});
+
+it("keeps the handler of a custom component stable when the resolver is replaced", () => {
+  const handlers = new Set<unknown>();
+  const Custom = ({ onNavigateLink }: TopikComponentProps) => {
+    handlers.add(onNavigateLink);
+    return null;
+  };
+  const onNavigateLink = () => true;
+  const page = () => (
+    <TopikContent
+      content="[a](/x)"
+      components={{ TopikLink: Custom }}
+      onNavigateLink={onNavigateLink}
+      resolveLink={(href) => prefix(href)}
+    />
+  );
+  mount(page());
+  act(() => root?.render(page()));
+  expect(handlers.size).toBe(1);
 });

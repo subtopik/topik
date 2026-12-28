@@ -227,7 +227,11 @@ function isLinkName(name: string): boolean {
   return name === "TopikLink" || name === "TopikCard";
 }
 
-/** Resolve and sanitize only schema-declared browser-facing references. */
+/**
+ * Resolve and sanitize only schema-declared browser-facing references. The result remembers its
+ * resolved links only as the same objects. Render a serialized copy without `resolveLink`, in the
+ * options or a provider, or its links resolve again.
+ */
 export function resolveTopikAssetReferences<T>(
   value: T,
   resolveAsset?: TopikAssetResolver,
@@ -239,13 +243,16 @@ export function resolveTopikAssetReferences<T>(
   if (!isContentTag(value)) return value;
 
   const attributes = { ...value.attributes };
-  // Set when the tree went through this function before.
+  // Set when the tree went through this function before; a changed href starts over.
   let link = resolvedLinks.get(value);
+  if (link?.href !== attributes.href) link = undefined;
   const slots = renderedReferenceSlots(value.name);
   for (const definition of slots) {
     const { attribute } = definition;
     if (!Object.hasOwn(attributes, attribute)) continue;
     const reference = attributes[attribute];
+    // A resolver may return URLs that authors may not write, such as http: ones.
+    if (attribute === "href" && link !== undefined && isSafeResolvedLink(reference)) continue;
     if (
       attribute === "href" &&
       typeof reference === "string" &&

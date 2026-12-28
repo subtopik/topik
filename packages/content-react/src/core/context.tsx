@@ -69,8 +69,9 @@ export function useTopikAssetResolver(): TopikAssetResolver | undefined {
   return useContext(TopikContentContext)?.resolveAsset;
 }
 
+/** Inside a rendered link or card, the handler reports that link's URL as authored. */
 export function useTopikLinkHandler(): TopikLinkHandler | undefined {
-  return useContext(TopikContentContext)?.onNavigateLink;
+  return useAuthoredLinkHandler(useContext(TopikContentContext)?.onNavigateLink);
 }
 
 /** Inside a rendered link or card, the resolver returns that link's resolved URL unchanged. */
@@ -129,6 +130,24 @@ export function useResolveLinkOnce(
         : (href: string) => (href === resolved ? href : resolveLink(href)),
     [resolveLink, resolved],
   );
+}
+
+/** @internal Let a custom component pass the URL it received to `onNavigateLink`. */
+export function useAuthoredLinkHandler(
+  onNavigateLink: TopikLinkHandler | undefined,
+): TopikLinkHandler | undefined {
+  const link = useContext(ResolvedTopikLinkContext);
+  const resolved = link?.href;
+  const destination = link?.destination;
+  return useMemo(() => {
+    if (!onNavigateLink || resolved === undefined || resolved === destination)
+      return onNavigateLink;
+    return (href, event) => {
+      if (href !== resolved) return onNavigateLink(href, event);
+      // A resolved asset has no destination: the browser opens it.
+      return destination === undefined ? false : onNavigateLink(destination, event);
+    };
+  }, [onNavigateLink, resolved, destination]);
 }
 
 const TopikRenderedColorSchemeContext = createContext<TopikColorScheme | undefined>(undefined);

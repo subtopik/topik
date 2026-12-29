@@ -306,6 +306,13 @@ async function runManifest(
       collect(manifestSourceFailure(error, source, source.directory));
       continue;
     }
+    // Kept even when the identities conflict below, so that lint reports both.
+    diagnostics.push(
+      ...discovered.diagnostics.map((diagnostic) => ({
+        ...diagnostic,
+        ...(diagnostic.file ? { file: posix.join(source.directory, diagnostic.file) } : {}),
+      })),
+    );
     const paths: Record<string, string> = {};
     // A document whose content is invalid still claims its identity, as within one source.
     const unvalidated = discovered.unvalidatedDocuments ?? [];
@@ -339,12 +346,6 @@ async function runManifest(
       ),
       sourcePathsByResource: paths,
     });
-    diagnostics.push(
-      ...discovered.diagnostics.map((diagnostic) => ({
-        ...diagnostic,
-        ...(diagnostic.file ? { file: posix.join(source.directory, diagnostic.file) } : {}),
-      })),
-    );
     resources.push(...discovered.resources);
     Object.assign(bodyLinesByResource, discovered.bodyLinesByResource);
     for (const document of unvalidated) {

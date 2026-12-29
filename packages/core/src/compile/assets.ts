@@ -55,6 +55,8 @@ import { validateResources, type ValidationError } from "../validate";
 import { createContentMemo, type ContentMemo } from "./content-memo";
 import { PublicCompileError, type PublicCompileErrorReason } from "./public-errors";
 
+const MARKDOWN_FILE = /\.(?:mdx?|markdown)$/iu;
+
 export type ContentBearingResource = CoursePage | Guide | WikiPage;
 
 export interface AssetNameInput {
@@ -340,7 +342,7 @@ async function compileAssetResourcesWithReader(
               if (error instanceof AssetCompilationError) continue;
               throw error;
             }
-            if (protectedPaths.has(parsedPath)) continue;
+            if (protectedPaths.has(parsedPath) || MARKDOWN_FILE.test(parsedPath)) continue;
             const proof = await probeNavigationCandidate(parsedPath);
             if (proof !== undefined) {
               throw referenceError(
@@ -381,6 +383,9 @@ async function compileAssetResourcesWithReader(
         );
       }
       if (ordinaryNavigation) {
+        // A link to a Markdown file names a page. One that link checking could not resolve, but
+        // was told to let pass, stays unresolved: its source must not be published.
+        if (MARKDOWN_FILE.test(normalizedPath)) continue;
         const proof = await probeNavigationCandidate(normalizedPath);
         if (proof === undefined) continue;
         readCache.set(normalizedPath, proof);

@@ -63,12 +63,14 @@ export async function inspectCourse(options: CompileCourseOptions): Promise<Comp
       resources,
       sourcePathsByResource: discovered.sourcePathsByResource,
       bodyLinesByResource: discovered.bodyLinesByResource,
+      unvalidatedDocuments: discovered.unvalidatedDocuments,
       validation: options.validation,
       referenceTargets: options.referenceTargets,
     },
     memo,
   );
-  throwOnCompileErrors(linked.diagnostics);
+  // Neither a broken link nor a refused asset may hide invalid content, which may be its cause.
+  throwOnCompileErrors([...discovered.diagnostics, ...linked.diagnostics]);
   const compiled = await compileAssetResourcesInSession(
     session,
     {

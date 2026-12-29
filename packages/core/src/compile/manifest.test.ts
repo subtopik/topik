@@ -356,6 +356,26 @@ describe("root manifest compilation", () => {
   );
 
   test.each([
+    ["a", "b"],
+    ["b", "a"],
+  ])("lint reports content errors beside an identity conflict: %s before %s", async (...order) => {
+    const dir = await fixture({
+      ".topik.yaml": sources(order.map((name) => ({ kind: "wiki", config: `${name}/wiki.yaml` }))),
+      "a/wiki.yaml": wiki("a"),
+      "a/index.md": "---\nid: same\n---\n# A\n",
+      "b/wiki.yaml": "id: b\ntitle: B\nnavigation: [index, other]\n",
+      "b/index.md": "---\nid: same\n---\n{% unknown /%}\n",
+      "b/other.md": "{% unknown /%}\n",
+    });
+    const { failures, diagnostics } = await lintManifest({ dir });
+    expect(failures).toMatchObject([{ error: { id: "manifest-resource-conflict" } }]);
+    expect(diagnostics).toMatchObject([
+      { id: "tag-undefined", file: "b/index.md" },
+      { id: "tag-undefined", file: "b/other.md" },
+    ]);
+  });
+
+  test.each([
     ["symlink", "symbolic-link"],
     ["hardlink", "hard-linked"],
     ["executable", "executable"],

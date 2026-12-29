@@ -17,6 +17,7 @@ import {
   resolveCourseContentHref,
   resolveCourseNavigation,
   type CourseReferenceContext,
+  type ResolvedCourseNavigation,
 } from "../course-navigation";
 import {
   portableCoursePage,
@@ -36,6 +37,7 @@ import {
   prepareSourceResourceReferences,
   restoreSourceResourceReferences,
   isSourceReferenceShadowed,
+  type SavedPosition,
 } from "./resource-references";
 import {
   failSourcePlan as block,
@@ -921,12 +923,63 @@ function createReferenceScope(
   };
 }
 
+/**
+ * Where the retained context places a document that has moved to another directory since. Its
+ * relative links start there. In the same directory they still agree with the current path.
+ */
+function savedPositionOf(
+  { input, desired }: PlanState,
+  scope: ReferenceScope,
+  resource: WritableDocument,
+  path: string,
+  courseNavigations: Map<CourseReferenceContext, ResolvedCourseNavigation>,
+): SavedPosition | undefined {
+  const key = resourceKey(resource);
+  const wiki = input.referenceContexts?.[key];
+  const course = input.courseReferenceContexts?.[key];
+  let sourcePath: string | undefined;
+  let target: SavedPosition["target"];
+  if (resource.type === "WikiPage" && wiki) {
+    const saved = resolveSourceReferenceContext(wiki, resource.spec.wiki, resource.name);
+    // The Wiki pass reports an invalid context.
+    if (!saved.ok) return undefined;
+    sourcePath = saved.navigation.pageByName.get(resource.name)?.sourcePath;
+    target = (href) => {
+      const page = resolveWikiContentHref(href, resource.name, saved.navigation)?.page.page;
+      return page && `WikiPage/${page}`;
+    };
+  } else if (resource.type === "CoursePage" && course) {
+    const module = desired.get(`CourseModule/${resource.spec.module}`);
+    if (module?.type !== "CourseModule") return undefined;
+    const saved = resolveSourceCourseContext(
+      course,
+      module.spec.course,
+      resource.name,
+      courseNavigations,
+    );
+    sourcePath = saved.pageByName.get(resource.name)?.sourcePath;
+    target = (href) => {
+      const page = resolveCourseContentHref(href, resource.name, saved)?.page.page;
+      return page && `CoursePage/${page}`;
+    };
+  } else return undefined;
+  if (sourcePath === undefined) return undefined;
+  const savedPath = posix.join(scope.sourceDirectory(key), `${sourcePath}.md`);
+  const currentPath = scope.referenceDocuments.get(key)?.path ?? path;
+  return posix.dirname(savedPath) === posix.dirname(currentPath)
+    ? undefined
+    : { path: savedPath, target };
+}
+
 /** Interpret freshly supplied source paths before the scope-local Wiki and Course passes. */
 function prepareReferenceDocuments(state: PlanState, scope: ReferenceScope): void {
+  const courseNavigations = new Map<CourseReferenceContext, ResolvedCourseNavigation>();
   for (const [key, resource] of state.desired) {
     if (!isWritableDocument(resource)) continue;
     const path = state.paths.get(key);
     if (!path) continue;
+    // Most documents have no link that needs it: resolve it at the first that does.
+    let saved: { position: SavedPosition | undefined } | undefined;
     const prepared = prepareSourceResourceReferences(
       resource,
       scope.referenceDocuments.get(key),
@@ -939,6 +992,10 @@ function prepareReferenceDocuments(state: PlanState, scope: ReferenceScope): voi
       scope.originalInventory,
       scope.currentInventory,
       scope.ownSource(key),
+      () =>
+        (saved ??= {
+          position: savedPositionOf(state, scope, resource, path, courseNavigations),
+        }).position,
     );
     if (prepared) scope.referenceDocuments.set(key, prepared);
   }

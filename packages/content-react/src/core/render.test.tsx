@@ -731,6 +731,15 @@ describe("content-react core", () => {
     expect(html).toContain("<p>Paragraph.</p>");
   });
 
+  it("keeps a table a valid HTML table without a component map", () => {
+    expect(
+      renderToStaticMarkup(renderTopikMarkdown("| a | b |\n| :-: | - |\n| 1 | **2** |\n")),
+    ).toBe(
+      '<article><table><thead><tr><th align="center">a</th><th>b</th></tr></thead>' +
+        '<tbody><tr><td align="center">1</td><td><strong>2</strong></td></tr></tbody></table></article>',
+    );
+  });
+
   it("server-renders portable list, hard-break, and frontmatter semantics", () => {
     const html = renderToStaticMarkup(
       <>

@@ -175,6 +175,27 @@ function PlainTopikKbd({ children }: TopikComponentProps) {
   return <kbd>{children}</kbd>;
 }
 
+/** The tree holds the table's `thead` and `tbody`, which are only valid HTML inside a table. */
+function PlainTopikTable({ children }: TopikComponentProps) {
+  return <table>{children}</table>;
+}
+
+function PlainTopikTableRow({ children }: TopikComponentProps) {
+  return <tr>{children}</tr>;
+}
+
+function columnAlignment(value: unknown): "center" | "left" | "right" | undefined {
+  return value === "center" || value === "left" || value === "right" ? value : undefined;
+}
+
+function PlainTopikTableHeader({ align, children }: TopikComponentProps) {
+  return <th align={columnAlignment(align)}>{children}</th>;
+}
+
+function PlainTopikTableCell({ align, children }: TopikComponentProps) {
+  return <td align={columnAlignment(align)}>{children}</td>;
+}
+
 const fallbackTopikComponents = {
   TopikAccordion: MissingTopikComponent,
   TopikBadge: MissingTopikComponent,
@@ -204,10 +225,10 @@ const fallbackTopikComponents = {
   TopikSteps: MissingTopikComponent,
   TopikTab: MissingTopikComponent,
   TopikTabs: MissingTopikComponent,
-  TopikTable: MissingTopikComponent,
-  TopikTableCell: MissingTopikComponent,
-  TopikTableHeader: MissingTopikComponent,
-  TopikTableRow: MissingTopikComponent,
+  TopikTable: PlainTopikTable,
+  TopikTableCell: PlainTopikTableCell,
+  TopikTableHeader: PlainTopikTableHeader,
+  TopikTableRow: PlainTopikTableRow,
   TopikUnderline: MissingTopikComponent,
   TopikVideo: PlainTopikVideo,
   TopikYouTube: PlainTopikYouTube,

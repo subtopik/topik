@@ -85,8 +85,10 @@ const DROPPABLE_ATTRIBUTES = new Map([
 ]);
 
 const TAG_NAME_RE = /[A-Z][A-Za-z0-9]*/y;
-// Quoted values, braced expressions, or a bare boolean shorthand name.
-const ATTR_RE = /([A-Za-z_][A-Za-z0-9_-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|(\{[^}]*\}))|(?=\s|$))/g;
+// Quoted values, braced expressions, or a bare boolean shorthand name. Sticky: a search would try
+// a long name, or an unclosed brace, again from each of its characters.
+const ATTR_RE = /([A-Za-z_][A-Za-z0-9_-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|(\{[^}]*\}))|(?=\s|$))/y;
+const SPACE_RE = /\s*/y;
 const NUMBER_LITERAL_RE = /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/u;
 const LINE_END_RE = /\r\n|\r|\n/gu;
 // Fence metadata words Mintlify reads as display options, not as a title. These are all the
@@ -879,17 +881,14 @@ function parseAttrs(
   const definitions = components[targetName].attributes;
   const aliases = ATTRIBUTE_ALIASES.get(tag.name) ?? {};
   const seen = new Set<string>();
-  ATTR_RE.lastIndex = 0;
   let previousEnd = 0;
-  let match: RegExpExecArray | null;
-  while ((match = ATTR_RE.exec(raw)) !== null) {
-    if (raw.slice(previousEnd, match.index).trim())
-      warn(
-        warnings,
-        source,
-        tag.attrsStart + previousEnd,
-        `Unsupported attributes on <${tag.name}>`,
-      );
+  while (previousEnd < raw.length) {
+    SPACE_RE.lastIndex = previousEnd;
+    SPACE_RE.exec(raw);
+    ATTR_RE.lastIndex = SPACE_RE.lastIndex;
+    const match = ATTR_RE.exec(raw);
+    // Text that is no attribute keeps the page as it is, so what follows it need not be read.
+    if (match === null) break;
     previousEnd = ATTR_RE.lastIndex;
     const [, sourceName, doubleQuoted, singleQuoted, jsExpression] = match;
     const offset = tag.attrsStart + match.index;

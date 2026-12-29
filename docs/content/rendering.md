@@ -40,7 +40,7 @@ The root `@topik/content-react` entry point exports `renderTopikMarkdown` and
 functions render a built-in tag with the component you pass for it. A tag
 without a supplied component renders its children without the themed wrapper.
 A video, which has no children, renders as a plain link with its poster, title
-and caption.
+and caption, and a table stays a plain HTML table.
 
 In a client component, pass the complete themed map:
 

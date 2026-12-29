@@ -167,8 +167,10 @@ const FOOTNOTE_STOPS = new Set([
 const GUARDED_CODES = [-5, -4, -3, 33, 38, 42, 60, 91, 92, 93, 95, 123, 126];
 
 interface TextState {
-  /** Delimiter runs that may close, each walking and splicing every event. */
+  /** Matches that delimiter runs may make as closers, each walking and splicing every event. */
   closers: number;
+  /** Sizes of the `*` and `_` runs that can open and are not used up, in order. */
+  openers: { [code: number]: number[] };
   /** Runs of adjacent data tokens, each merged by splicing the event list. */
   merges: number;
   /** Footnote search cursor: events scanned, the last of them and the latest stop. */
@@ -189,6 +191,50 @@ const whitespace = (code: Code) =>
   code === null || code < 0 || /\s/.test(String.fromCharCode(code));
 const alphanumeric = (code: number) =>
   (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+
+/** micromark's classes around a delimiter run: whitespace, punctuation and others. */
+const classify = (code: Code) =>
+  // micromark turns NUL into a replacement character, which counts as punctuation.
+  code === 0
+    ? "mark"
+    : whitespace(code)
+      ? "space"
+      : /[\p{P}\p{S}]/u.test(String.fromCharCode(code!))
+        ? "mark"
+        : "text";
+
+/**
+ * Match a `*` or `_` run against the open runs before it, as micromark will, and return the
+ * matches to charge beyond the first. A match uses two markers of each run, or one when either
+ * has only one left. Up to two matches of a run of at most four, as in `***a***`, are ordinary and cost no extra.
+ */
+function extraMatches(
+  openers: number[],
+  size: number,
+  code: number,
+  previous: Code,
+  next: Code,
+): number {
+  const before = classify(previous);
+  const after = classify(next);
+  // GFM registers the tilde as a marker that emphasis may open before and close after.
+  let open = after === "text" || (after === "mark" && before !== "text") || next === 126;
+  let close = before === "text" || (before === "mark" && after !== "text") || previous === 126;
+  if (code === 95)
+    [open, close] = [open && (before !== "text" || !close), close && (after !== "text" || !open)];
+  let left = size;
+  let matches = 0;
+  while (close && left > 0 && openers.length > 0) {
+    const opener = openers.at(-1)!;
+    const use = opener > 1 && left > 1 ? 2 : 1;
+    left -= use;
+    if (opener === use) openers.pop();
+    else openers[openers.length - 1] = opener - use;
+    matches++;
+  }
+  if (open && left > 0) openers.push(left);
+  return Math.max(0, matches - (size > 4 ? 1 : 2));
+}
 
 /** Attempts may derive contexts from a tokenizer; resolve the tokenizer itself. */
 function tokenizerOf(context: TokenizeContext): TokenizeContext {
@@ -442,6 +488,7 @@ export function parserLimitSyntax(source: string): Extension {
           context,
           (state = {
             closers: 0,
+            openers: { 42: [], 95: [] },
             merges: 0,
             scanned: 0,
             last: undefined,
@@ -539,13 +586,28 @@ export function parserLimitSyntax(source: string): Extension {
         // GFM strikethrough only starts sequences at an unescaped first tilde.
         if (code === 126 && previous === 126 && this.events.at(-1)?.[1].type !== "characterEscape")
           close = false;
-        if (close && code === 95 && previous !== null && alphanumeric(previous)) {
+        if (code === 126) {
+          if (close) state.closers++;
+        } else {
           let after = offset + 1;
-          while (source.charCodeAt(after) === 95) after++;
+          while (source.charCodeAt(after) === code) after++;
           // Intraword underscores can neither open nor close emphasis.
-          if (alphanumeric(source.charCodeAt(after))) close = false;
+          const intraword =
+            code === 95 &&
+            previous !== null &&
+            alphanumeric(previous) &&
+            alphanumeric(source.charCodeAt(after));
+          if (close && !intraword) {
+            state.closers++;
+          }
+          state.closers += extraMatches(
+            state.openers[code],
+            after - offset,
+            code,
+            previous,
+            after < source.length ? source.charCodeAt(after) : null,
+          );
         }
-        if (close) state.closers++;
       }
       state.events = length;
       state.from = offset;

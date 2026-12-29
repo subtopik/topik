@@ -3,6 +3,7 @@ import {
   evaluateDocument,
   parseDocument,
   validateDocument,
+  validateTopikContent,
   writeDocument,
   type ContentDocument,
 } from "./index.js";
@@ -170,6 +171,45 @@ describe("content resource boundaries", () => {
     // Controlled refusal is the security contract; leave scheduling headroom
     // when the surrounding suite or coverage instrumentation is running.
     expect(performance.now() - started).toBeLessThan(5_000);
+  });
+
+  test("charges every match of a long delimiter run", () => {
+    // Refused by the budget, before micromark resolves thousands of nested matches.
+    for (const marker of ["*", "_"])
+      expect(
+        parseDocumentTree(`${marker.repeat(20_000)}a${marker.repeat(20_000)}`).diagnostics,
+      ).toMatchObject([
+        { id: "topik-content-limit", message: expect.stringContaining("parser step limit") },
+      ]);
+    // Each single opener takes one marker, so the run makes a match per marker.
+    expect(
+      parseDocumentTree(`${"*a ".repeat(3_000)}a${"*".repeat(3_000)}`).diagnostics,
+    ).toMatchObject([{ message: expect.stringContaining("parser step limit") }]);
+    // So do short runs that close single openers, as far as they make more than two matches.
+    expect(
+      parseDocumentTree(`${"*a ".repeat(6_000)}c${"b**** ".repeat(1_500)}`).diagnostics,
+    ).toMatchObject([{ message: expect.stringContaining("parser step limit") }]);
+    // GFM lets a run open before a tilde and close after one, whatever is on its other side.
+    for (const source of [
+      `a${"*".repeat(20_000)}~b${"*".repeat(20_000)}`,
+      `${"*".repeat(20_000)}b~${"*".repeat(20_000)}a`,
+    ])
+      expect(parseDocumentTree(source).diagnostics).toMatchObject([
+        { message: expect.stringContaining("parser step limit") },
+      ]);
+    // micromark reads NUL as a replacement character, which is punctuation.
+    expect(
+      parseDocumentTree(`${"_".repeat(5_900)}a${"_".repeat(5_900)}\0`).diagnostics,
+    ).toMatchObject([{ message: expect.stringContaining("parser step limit") }]);
+    // Without an opener, a long run is text and matches nothing.
+    for (const source of [
+      `a${"*".repeat(50_000)}`,
+      `${"*".repeat(50_000)} a`,
+      "**bold** and ***both*** ".repeat(500),
+      "**a** b****** ".repeat(650),
+      `a${"*".repeat(6_000)}. b${"*".repeat(6_000)}`,
+    ])
+      expect(validateTopikContent(source)).toMatchObject({ ok: true });
   });
 
   test("does not count delimiter-shaped literal code as parser work", () => {

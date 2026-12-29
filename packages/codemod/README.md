@@ -159,7 +159,9 @@ the file contains any of these:
 - dynamic attributes
 - MDX imports, exports and expressions
 - mismatched closing tags
-- components inside tables, headings, lists, blockquotes or paragraph text
+- components inside tables, headings, lists, blockquotes, footnotes or paragraph text
+- text beside a tag that would become something else on its own line, such as
+  `<Warning>> 100 requests</Warning>`
 - root-absolute image paths, such as `/images/a.png`: Topik assets are relative
   to the page, so rewrite them, for example to `../images/a.png`
 

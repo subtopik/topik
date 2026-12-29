@@ -387,7 +387,7 @@ describe("migration preserves Markdown context and JSX attribute values", () => 
         expect(result).toMatchObject({ content: original, changed: false });
         expect(result.warnings).toContainEqual(
           expect.objectContaining({
-            message: expect.stringContaining("Markdown list or blockquote"),
+            message: expect.stringContaining("Markdown list, blockquote or footnote"),
           }),
         );
       }
@@ -535,6 +535,141 @@ describe("indented Mintlify bodies", () => {
       });
     },
   );
+
+  test.each([
+    ["a link definition", "<Note>[Default]: true</Note>\n"],
+    ["an indented link definition", "<Note>    [Default]: true</Note>\n"],
+    ["a footnote definition", "<Note>[^1]: More</Note>\n"],
+    ["a blockquote", "<Warning>> 100 requests per minute</Warning>\n"],
+    ["a heading", "<Note># Not a heading</Note>\n"],
+    ["a list", "<Note>- 5 degrees</Note>\n"],
+    ["a numbered list", "<Note>1. January</Note>\n"],
+    ["a thematic break", "<Note>***</Note>\n"],
+    ["a list in a nested component", '<Tabs><Tab title="A">+ 1</Tab></Tabs>\n'],
+  ])("refuses same-line text that would become %s on its own line", (_name, source) => {
+    for (const mdx of [false, true]) {
+      const result = transformMintlify(source, { mdx });
+      expect(result).toMatchObject({ content: source, changed: false });
+      expect(result.warnings).toHaveLength(1);
+    }
+  });
+
+  test.each([
+    ["a link definition", "<Note>\n[Default]: true </Note>\n", 2],
+    ["a heading", "<Note>\nTitle\n=== </Note>\n", 2],
+    ["a table", "<Note>\n\na | b\n|-|-| </Note>\n", 3],
+    ["a thematic break after text", "<Note>\nText\n*** </Note>\n", 2],
+    ["a link definition before a tag", '<Tab title="A">\n[a]: b <Card title="B" />\n</Tab>\n', 2],
+  ])("refuses text before a tag that would become %s without it", (_name, source, line) => {
+    const result = transformMintlify(source);
+    expect(result).toMatchObject({ content: source, changed: false });
+    expect(result.warnings).toMatchObject([{ line }]);
+  });
+
+  test("refuses text with another meaning after a multi-line opening tag", () => {
+    const source = '<Note\n  title="Example"\n>[Default]: true\n</Note>\n';
+    expect(transformMintlify(source)).toMatchObject({
+      content: source,
+      changed: false,
+      warnings: [{ line: 3, column: 2 }],
+    });
+  });
+
+  test.each(["\u00a0", "\u3000"])(
+    "converts same-line text that starts and ends with %j",
+    (space) => {
+      expect(converted(`<Note>${space}Hello${space}</Note>\n`)).toBe(
+        `{% callout variant="info" %}\n${space}Hello${space}\n{% /callout %}\n`,
+      );
+    },
+  );
+
+  test("does not read the attributes of a multi-line tag as text beside a component", () => {
+    expect(converted('<Note\n\n title="X"><Tip>hi</Tip></Note>\n')).toBe(
+      '{% callout variant="info" title="X" %}\n{% callout variant="tip" %}\nhi\n{% /callout %}\n{% /callout %}\n',
+    );
+  });
+
+  test("refuses a no-break space between components in a paragraph", () => {
+    const source = '<Card\n\n title="a" />\u00a0<Card title="b" />\n';
+    expect(transformMintlify(source)).toMatchObject({ content: source, changed: false });
+  });
+
+  test("converts text before a closing tag", () => {
+    expect(converted("<Note>\nOne\n\n  two\nthree  </Note>\n")).toBe(
+      '{% callout variant="info" %}\nOne\n\n  two\nthree  \n{% /callout %}\n',
+    );
+  });
+
+  test("reports same-line text with another meaning at its position", () => {
+    expect(transformMintlify("<Note>\n  <Tip>  > 1</Tip>\n</Note>\n").warnings).toEqual([
+      {
+        line: 2,
+        column: 10,
+        message: expect.stringContaining("would no longer be plain text on its own line"),
+      },
+    ]);
+  });
+
+  test.each([
+    ["bold text", "<Note>**See <Tip>X</Tip> now**</Note>\n", 13],
+    ["plain text", "<Note>See <Tip>X</Tip></Note>\n", 11],
+    ["a tab", '<Tabs><Tab title="A">See <Card title="B" /></Tab></Tabs>\n', 26],
+  ])("refuses a component in %s of a same-line body", (_name, source, column) => {
+    expect(transformMintlify(source)).toEqual({
+      content: source,
+      changed: false,
+      warnings: [
+        { line: 1, column, message: expect.stringContaining("a paragraph with other text") },
+      ],
+    });
+  });
+
+  test("refuses a component inside a footnote", () => {
+    const source = "See[^1].\n\n[^1]: More.\n\n    <Note>Hi</Note>\n";
+    expect(transformMintlify(source)).toEqual({
+      content: source,
+      changed: false,
+      warnings: [
+        { line: 5, column: 5, message: expect.stringContaining("list, blockquote or footnote") },
+      ],
+    });
+  });
+
+  test("refuses a component in a footnote inside an indented body", () => {
+    const source = "<Note>\n    [^1]: <Tip>Hi</Tip>\n</Note>\n";
+    const result = transformMintlify(source);
+    expect(result).toMatchObject({ content: source, changed: false });
+    expect(result.warnings).toMatchObject([{ line: 2, column: 11 }]);
+  });
+
+  test.each(["  ", "\t"])("converts a tag followed by %j at the line end", (space) => {
+    expect(converted(`<Note>${space}\nHello\n</Note>${space}\nMore\n`)).toBe(
+      '{% callout variant="info" %}\n\nHello\n{% /callout %}\n\nMore\n',
+    );
+  });
+
+  test("reports converted content that exceeds a limit", () => {
+    const source = `<Note>${"A".repeat(999_985)}</Note>\n`;
+    expect(transformMintlify(source)).toEqual({
+      content: source,
+      changed: false,
+      warnings: [
+        { line: 1, column: 1, message: expect.stringContaining("Converted content is not valid") },
+      ],
+    });
+  });
+
+  test.each(["", "\uFEFF"])("refuses a component in a list after an unclosed `---`", (bom) => {
+    const source = `${bom}---\n\n- item\n\n  <Note>Hi</Note>\n`;
+    expect(transformMintlify(source)).toEqual({
+      content: source,
+      changed: false,
+      warnings: [
+        { line: 5, column: 3, message: expect.stringContaining("inside a Markdown list") },
+      ],
+    });
+  });
 
   test("leaves indented top-level tags that Markdown reads as code untouched", () => {
     const literal = "    <Note>\n      Example.\n    </Note>\n";

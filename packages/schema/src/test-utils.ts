@@ -102,6 +102,10 @@ function within(path: string, ancestor: string): boolean {
   return path === ancestor || path.startsWith(`${ancestor}/`);
 }
 
+function isBranchError(error: ErrorObject, condition: ErrorObject): boolean {
+  return error.keyword !== "if" && within(error.instancePath, condition.instancePath);
+}
+
 function describeError(error: ErrorObject): string {
   const property = reportedProperty(error);
   return [error.instancePath || "(root)", error.keyword, ...(property ? [property] : [])].join(" ");
@@ -154,6 +158,8 @@ export function assertExpectedFailure(
   }
   const unattributed = errors.filter(
     (error) =>
+      // Ajv adds an `if` error to the errors of the branch that failed.
+      !(error.keyword === "if" && errors.some((other) => isBranchError(other, error))) &&
       !direct.some((expectation) => matches(error, expectation)) &&
       !unions.some(
         (union) =>

@@ -51,26 +51,33 @@
   "$defs": {
     "navigation": {
       "title": "WikiNavigation",
-      "anyOf": [
-        {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/tabNode"
+      "$comment": "At most 32 `children` lists nest. The depth is checked first, because `sidebarNode` refers to itself and a validator could exhaust its stack.",
+      "if": {
+        "$ref": "#/$defs/nested33"
+      },
+      "then": false,
+      "else": {
+        "anyOf": [
+          {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/tabNode"
+            }
+          },
+          {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/dropdownNode"
+            }
+          },
+          {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/sidebarNode"
+            }
           }
-        },
-        {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/dropdownNode"
-          }
-        },
-        {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/sidebarNode"
-          }
-        }
-      ]
+        ]
+      }
     },
     "sidebarNode": {
       "title": "WikiSidebarNavNode",
@@ -427,6 +434,406 @@
         }
       },
       "additionalProperties": false
+    },
+    "nested0": {
+      "$comment": "`nestedN` matches a list with at least N levels of `children` lists below it. It is written without `contains`, for which validators can collect an error per entry that does not match.",
+      "type": "array"
+    },
+    "nested1": {
+      "type": "array",
+      "not": {
+        "items": {
+          "not": {
+            "type": "object",
+            "properties": { "children": { "$ref": "#/$defs/nested0" } },
+            "required": ["children"]
+          }
+        }
+      }
+    },
+    "nested2": {
+      "type": "array",
+      "not": {
+        "items": {
+          "not": {
+            "type": "object",
+            "properties": { "children": { "$ref": "#/$defs/nested1" } },
+            "required": ["children"]
+          }
+        }
+      }
+    },
+    "nested3": {
+      "type": "array",
+      "not": {
+        "items": {
+          "not": {
+            "type": "object",
+            "properties": { "children": { "$ref": "#/$defs/nested2" } },
+            "required": ["children"]
+          }
+        }
+      }
+    },
+    "nested4": {
+      "type": "array",
+      "not": {
+        "items": {
+          "not": {
+            "type": "object",
+            "properties": { "children": { "$ref": "#/$defs/nested3" } },
+            "required": ["children"]
+          }
+        }
+      }
+    },
+    "nested5": {
+      "type": "array",
+      "not": {
+        "items": {
+          "not": {
+            "type": "object",
+            "properties": { "children": { "$ref": "#/$defs/nested4" } },
+            "required": ["children"]
+          }
+        }
+      }
+    },
+    "nested6": {
+      "type": "array",
+      "not": {
+        "items": {
+          "not": {
+            "type": "object",
+            "properties": { "children": { "$ref": "#/$defs/nested5" } },
+            "required": ["children"]
+          }
+        }
+      }
+    },
+    "nested7": {
+      "type": "array",
+      "not": {
+        "items": {
+          "not": {
+            "type": "object",
+            "properties": { "children": { "$ref": "#/$defs/nested6" } },
+            "required": ["children"]
+          }
+        }
+      }
+    },
+    "nested8": {
+      "type": "array",
+      "not": {
+        "items": {
+          "not": {
+            "type": "object",
+            "properties": { "children": { "$ref": "#/$defs/nested7" } },
+            "required": ["children"]
+          }
+        }
+      }
+    },
+    "nested9": {
+      "type": "array",
+      "not": {
+        "items": {
+          "not": {
+            "type": "object",
+            "properties": { "children": { "$ref": "#/$defs/nested8" } },
+            "required": ["children"]
+          }
+        }
+      }
+    },
+    "nested10": {
+      "type": "array",
+      "not": {
+        "items": {
+          "not": {
+            "type": "object",
+            "properties": { "children": { "$ref": "#/$defs/nested9" } },
+            "required": ["children"]
+          }
+        }
+      }
+    },
+    "nested11": {
+      "type": "array",
+      "not": {
+        "items": {
+          "not": {
+            "type": "object",
+            "properties": { "children": { "$ref": "#/$defs/nested10" } },
+            "required": ["children"]
+          }
+        }
+      }
+    },
+    "nested12": {
+      "type": "array",
+      "not": {
+        "items": {
+          "not": {
+            "type": "object",
+            "properties": { "children": { "$ref": "#/$defs/nested11" } },
+            "required": ["children"]
+          }
+        }
+      }
+    },
+    "nested13": {
+      "type": "array",
+      "not": {
+        "items": {
+          "not": {
+            "type": "object",
+            "properties": { "children": { "$ref": "#/$defs/nested12" } },
+            "required": ["children"]
+          }
+        }
+      }
+    },
+    "nested14": {
+      "type": "array",
+      "not": {
+        "items": {
+          "not": {
+            "type": "object",
+            "properties": { "children": { "$ref": "#/$defs/nested13" } },
+            "required": ["children"]
+          }
+        }
+      }
+    },
+    "nested15": {
+      "type": "array",
+      "not": {
+        "items": {
+          "not": {
+            "type": "object",
+            "properties": { "children": { "$ref": "#/$defs/nested14" } },
+            "required": ["children"]
+          }
+        }
+      }
+    },
+    "nested16": {
+      "type": "array",
+      "not": {
+        "items": {
+          "not": {
+            "type": "object",
+            "properties": { "children": { "$ref": "#/$defs/nested15" } },
+            "required": ["children"]
+          }
+        }
+      }
+    },
+    "nested17": {
+      "type": "array",
+      "not": {
+        "items": {
+          "not": {
+            "type": "object",
+            "properties": { "children": { "$ref": "#/$defs/nested16" } },
+            "required": ["children"]
+          }
+        }
+      }
+    },
+    "nested18": {
+      "type": "array",
+      "not": {
+        "items": {
+          "not": {
+            "type": "object",
+            "properties": { "children": { "$ref": "#/$defs/nested17" } },
+            "required": ["children"]
+          }
+        }
+      }
+    },
+    "nested19": {
+      "type": "array",
+      "not": {
+        "items": {
+          "not": {
+            "type": "object",
+            "properties": { "children": { "$ref": "#/$defs/nested18" } },
+            "required": ["children"]
+          }
+        }
+      }
+    },
+    "nested20": {
+      "type": "array",
+      "not": {
+        "items": {
+          "not": {
+            "type": "object",
+            "properties": { "children": { "$ref": "#/$defs/nested19" } },
+            "required": ["children"]
+          }
+        }
+      }
+    },
+    "nested21": {
+      "type": "array",
+      "not": {
+        "items": {
+          "not": {
+            "type": "object",
+            "properties": { "children": { "$ref": "#/$defs/nested20" } },
+            "required": ["children"]
+          }
+        }
+      }
+    },
+    "nested22": {
+      "type": "array",
+      "not": {
+        "items": {
+          "not": {
+            "type": "object",
+            "properties": { "children": { "$ref": "#/$defs/nested21" } },
+            "required": ["children"]
+          }
+        }
+      }
+    },
+    "nested23": {
+      "type": "array",
+      "not": {
+        "items": {
+          "not": {
+            "type": "object",
+            "properties": { "children": { "$ref": "#/$defs/nested22" } },
+            "required": ["children"]
+          }
+        }
+      }
+    },
+    "nested24": {
+      "type": "array",
+      "not": {
+        "items": {
+          "not": {
+            "type": "object",
+            "properties": { "children": { "$ref": "#/$defs/nested23" } },
+            "required": ["children"]
+          }
+        }
+      }
+    },
+    "nested25": {
+      "type": "array",
+      "not": {
+        "items": {
+          "not": {
+            "type": "object",
+            "properties": { "children": { "$ref": "#/$defs/nested24" } },
+            "required": ["children"]
+          }
+        }
+      }
+    },
+    "nested26": {
+      "type": "array",
+      "not": {
+        "items": {
+          "not": {
+            "type": "object",
+            "properties": { "children": { "$ref": "#/$defs/nested25" } },
+            "required": ["children"]
+          }
+        }
+      }
+    },
+    "nested27": {
+      "type": "array",
+      "not": {
+        "items": {
+          "not": {
+            "type": "object",
+            "properties": { "children": { "$ref": "#/$defs/nested26" } },
+            "required": ["children"]
+          }
+        }
+      }
+    },
+    "nested28": {
+      "type": "array",
+      "not": {
+        "items": {
+          "not": {
+            "type": "object",
+            "properties": { "children": { "$ref": "#/$defs/nested27" } },
+            "required": ["children"]
+          }
+        }
+      }
+    },
+    "nested29": {
+      "type": "array",
+      "not": {
+        "items": {
+          "not": {
+            "type": "object",
+            "properties": { "children": { "$ref": "#/$defs/nested28" } },
+            "required": ["children"]
+          }
+        }
+      }
+    },
+    "nested30": {
+      "type": "array",
+      "not": {
+        "items": {
+          "not": {
+            "type": "object",
+            "properties": { "children": { "$ref": "#/$defs/nested29" } },
+            "required": ["children"]
+          }
+        }
+      }
+    },
+    "nested31": {
+      "type": "array",
+      "not": {
+        "items": {
+          "not": {
+            "type": "object",
+            "properties": { "children": { "$ref": "#/$defs/nested30" } },
+            "required": ["children"]
+          }
+        }
+      }
+    },
+    "nested32": {
+      "type": "array",
+      "not": {
+        "items": {
+          "not": {
+            "type": "object",
+            "properties": { "children": { "$ref": "#/$defs/nested31" } },
+            "required": ["children"]
+          }
+        }
+      }
+    },
+    "nested33": {
+      "type": "array",
+      "not": {
+        "items": {
+          "not": {
+            "type": "object",
+            "properties": { "children": { "$ref": "#/$defs/nested32" } },
+            "required": ["children"]
+          }
+        }
+      }
     }
   }
 }

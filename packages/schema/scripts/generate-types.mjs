@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
-import { compileFromFile } from "json-schema-to-typescript";
+import { compile } from "json-schema-to-typescript";
 import { discoverSchemaTargets } from "./schema-targets.mjs";
 
 const packageUrl = new URL("../", import.meta.url);
@@ -31,7 +31,7 @@ try {
       const schema = JSON.parse(await readFile(schemaPath, "utf8"));
       const generated =
         (await compileResourceUnion(schema, schemaPath)) ??
-        (await compileFromFile(schemaPath, {
+        (await compile(withoutDepthCheck(schema), schema.title, {
           bannerComment,
           cwd: packageDirectory,
           format: false,
@@ -64,6 +64,22 @@ try {
 }
 
 if (stale) process.exitCode = 1;
+
+/**
+ * Types cannot count levels. A definition that refuses deep values with
+ * `if: { $ref: "#/$defs/nestedN" }, then: false` has the types of its `else`.
+ */
+function withoutDepthCheck(schema) {
+  const definitions = Object.entries(schema.$defs ?? {})
+    .filter(([name]) => !/^nested\d+$/u.test(name))
+    .map(([name, { if: check, then, else: otherwise, ...definition }]) => {
+      if (check === undefined) return [name, definition];
+      if (!/^#\/\$defs\/nested\d+$/u.test(check.$ref) || then !== false)
+        throw new Error(`Unsupported condition in ${schema.$id}#/$defs/${name}`);
+      return [name, { ...definition, ...otherwise }];
+    });
+  return schema.$defs ? { ...schema, $defs: Object.fromEntries(definitions) } : schema;
+}
 
 /**
  * A union discriminated by `type` references sibling resource schemas with

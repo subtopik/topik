@@ -19,6 +19,7 @@ import { parseArgs } from "node:util";
 import { packPublicPackages } from "./pack-public-package.mjs";
 import { listNpmRootMetadata } from "./public-packlist.mjs";
 import { publicPackages } from "./publish-alpha.mjs";
+import { NOTICES_FILE } from "./third-party-notices.mjs";
 
 const root = join(import.meta.dirname, "..");
 const cliPackageRoot = join(root, "packages", "cli");
@@ -91,6 +92,13 @@ try {
     ) {
       throw new Error(`${packageName} packed license differs from its declared package license`);
     }
+    // tsdown records the packages whose code it bundled: each needs its license in the archive.
+    const inlined = Object.entries(installedManifest.inlinedDependencies ?? {});
+    const notices =
+      inlined.length > 0 ? readFileSync(join(destination, "dist", NOTICES_FILE), "utf8") : "";
+    for (const [name, version] of inlined)
+      if (!notices.includes(`${name}@${version} (`))
+        throw new Error(`${packageName} bundles ${name}@${version} without its license`);
   }
 
   verifyConsumer(consumer);

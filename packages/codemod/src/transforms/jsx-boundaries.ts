@@ -17,7 +17,9 @@ const nameCharacter = (code: Code) =>
 /** Standalone block-component headers delimit Markdown bodies, without hiding them. */
 export function jsxBoundarySyntax(names: ReadonlySet<string>): Extension {
   const longestName = Math.max(...[...names].map((name) => name.length));
-  const tokenize: Tokenizer = (effects, ok, nok) => {
+  const tokenize: Tokenizer = function (effects, ok, nok) {
+    const { parser } = this;
+    const now = () => this.now();
     let name = "";
     let quote: Code = null;
     let braces = 0;
@@ -76,8 +78,27 @@ export function jsxBoundarySyntax(names: ReadonlySet<string>): Extension {
         effects.exit("topikJsxFlowBoundary");
         return tail;
       }
+      if (lineEnd(code)) {
+        effects.exit("topikJsxFlowBoundary");
+        return lineEnding(code);
+      }
       effects.consume(code);
       return attributes;
+    }
+
+    // Micromark pairs each source line with the events of one line. When a container, such as a
+    // list, follows a token that spans lines, it would parse the remaining lines again forever.
+    function lineEnding(code: Code): State | undefined {
+      // A line without the prefix of the header's quote or list does not belong to the header.
+      if (code === null || parser.lazy[now().line]) return nok(code);
+      if (!lineEnd(code)) {
+        effects.enter("topikJsxFlowBoundary");
+        return attributes(code);
+      }
+      effects.enter("lineEnding");
+      effects.consume(code);
+      effects.exit("lineEnding");
+      return lineEnding;
     }
 
     function tail(code: Code): State | undefined {

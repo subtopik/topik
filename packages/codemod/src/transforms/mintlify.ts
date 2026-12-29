@@ -161,7 +161,8 @@ function parseSource(source: string, bomLength: number, mdx: boolean): SourceTre
     // can contain fenced or inline code whose original source ranges we retain.
     // Keep inline HTML tokenization so quoted attribute backticks stay in tags.
     extensions: [
-      frontmatter(),
+      // Enabled without a closing fence, it would stop lists, quotes and footnotes from opening.
+      ...(frontmatterEnd(source) > 0 ? [frontmatter()] : []),
       ...gfmSyntax(),
       tagSyntax(tagDeclarations(components), tagOptions(components)),
       headingIdSyntax(),
@@ -200,7 +201,11 @@ function convert(
   const notes: TransformWarning[] = [];
   const kept = () => ({ content: source, warnings, notes: [], changed: false });
   const protectedRanges = collectProtectedRanges(tree, bomLength);
-  const containerRanges = collectContainerRanges(tree, bomLength);
+  const containerRanges = collectContainerRanges(tree, bomLength, [
+    "list",
+    "blockquote",
+    "footnoteDefinition",
+  ]);
   const lines = lineStarts(source);
   const inlineTags = findInlineTags(source, tree, bomLength, bodyStart, protectedRanges);
   const fences = collectFences(source, tree, bomLength);
@@ -313,19 +318,40 @@ function convert(
     emit("{% /column %}", at, false);
     emit(eolAt(at), at, false);
   };
+  // Text that shares a paragraph with a tag moves to lines of its own: where it is and lands.
+  const paragraphs = collectParagraphs(tree, bomLength);
+  const moved: Array<{ start: number; from: number; to: number }> = [];
   const copyBetweenTags = (start: number, end: number): void => {
     const columns = columnsTop();
-    const first = source.slice(start, end).search(/\S/u);
-    if (!columns || first < 0 || wrapped.has(columns)) return copy(start, end);
-    copy(start, start + first);
-    openWrap(columns, start + first);
-    copy(start + first, end);
+    // Markdown's own blanks only: a paragraph can start with a no-break space.
+    const first = source.slice(start, end).search(/[^ \t\r\n]/u);
+    if (first < 0) return copy(start, end);
+    const besideTag = start > bodyStart && !/[\r\n]/u.test(source.slice(start, start + first));
+    if (columns && !wrapped.has(columns)) {
+      copy(start, start + first);
+      openWrap(columns, start + first);
+      start += first;
+    }
+    const shift = out.length - start;
+    const track = (from: number, to: number): void => {
+      while (from < to && " \t\r\n".includes(source[from])) from++;
+      while (to > from && " \t\r\n".includes(source[to - 1])) to--;
+      if (from < to && moved.at(-1)?.start !== from)
+        moved.push({ start: from, from: from + shift, to: to + shift });
+    };
+    const before = paragraphs[firstRangeAfter(paragraphs, start)];
+    if (before && before.start < start) track(start, Math.min(end, before.end));
+    // Markdown can read the end of a multi-line tag as something other than paragraph text.
+    else if (besideTag) track(start, Math.min(end, nextLineEnd(source, start)?.index ?? end));
+    const after = paragraphs[firstRangeAfter(paragraphs, end)];
+    if (after && after.start < end) track(Math.max(start, after.start), end);
+    copy(start, end);
   };
 
   while (cursor < source.length) {
     const next = findNextTag(source, cursor, protectedRanges);
     if (next == null) {
-      copy(cursor, source.length);
+      copyBetweenTags(cursor, source.length);
       break;
     }
     if (next.kind === "unclosed") {
@@ -347,7 +373,7 @@ function convert(
         warnings,
         source,
         next.start,
-        "JSX inside a Markdown list or blockquote cannot be converted safely; source kept",
+        "JSX inside a Markdown list, blockquote or footnote cannot be converted safely; source kept",
       );
       return kept();
     }
@@ -440,6 +466,37 @@ function convert(
     );
   if (nesting && warnings.length === 0) warn(warnings, source, nesting.offset, nesting.message);
   if (warnings.length > 0) return kept();
+  if (moved.length > 0) {
+    // Beside a tag this was paragraph text; on lines of its own, `>` or `[a]:` begins a block.
+    let converted: SourceTree;
+    try {
+      converted = parseSource(out, bomLength, false);
+    } catch (error) {
+      if (!(error instanceof ContentLimitError)) throw error;
+      warn(
+        warnings,
+        source,
+        firstTag,
+        `Converted content is not valid Topik content; source kept: ${error.message}`,
+      );
+      return kept();
+    }
+    const ends = new Map(
+      collectParagraphs(converted, bomLength).map(({ start, end }) => [start, end]),
+    );
+    for (const { start, from, to } of moved) {
+      const end = ends.get(from);
+      if (end !== undefined && end >= to) continue;
+      const line = lineIndex(lines, start);
+      warnings.push({
+        line: line + 1,
+        column: start - lines[line] + 1,
+        message:
+          "Text beside a component tag would no longer be plain text on its own line; source kept",
+      });
+    }
+    if (warnings.length > 0) return kept();
+  }
   const validation = validateTopikContent(out);
   if (!validation.ok) {
     const prefix = changed
@@ -493,7 +550,8 @@ function dedentBodies(
     bodyLines: new Set(),
   };
   const protectedRanges = collectProtectedRanges(tree, bomLength);
-  const containerRanges = collectContainerRanges(tree, bomLength);
+  // A footnote can start inside an indented body: dedent it, so that the conversion sees it.
+  const containerRanges = collectContainerRanges(tree, bomLength, ["list", "blockquote"]);
   // Pairs are recorded in opening order, so parents precede their children.
   const pairs: Array<{ open: FoundTag; close?: FoundTag; parent: number }> = [];
   const stack: number[] = [];
@@ -1018,10 +1076,14 @@ function collectProtectedRanges(tree: SourceNode, offset: number): SourceRange[]
   return ranges;
 }
 
-function collectContainerRanges(tree: SourceNode, offset: number): SourceRange[] {
+function collectContainerRanges(
+  tree: SourceNode,
+  offset: number,
+  types: readonly string[],
+): SourceRange[] {
   const ranges: SourceRange[] = [];
   function visit(node: SourceNode): void {
-    if (node.type === "list" || node.type === "blockquote") {
+    if (types.includes(node.type)) {
       ranges.push({
         start: node.position!.start.offset! + offset,
         end: node.position!.end.offset! + offset,
@@ -1031,6 +1093,18 @@ function collectContainerRanges(tree: SourceNode, offset: number): SourceRange[]
     }
   }
   visit(tree);
+  return ranges;
+}
+
+function collectParagraphs(tree: SourceTree, offset: number): SourceRange[] {
+  const ranges: SourceRange[] = [];
+  collectNodes(tree, (node) => {
+    if (node.type === "paragraph")
+      ranges.push({
+        start: node.position!.start.offset! + offset,
+        end: node.position!.end.offset! + offset,
+      });
+  });
   return ranges;
 }
 
@@ -1045,7 +1119,8 @@ const INLINE_CONTEXTS = new Map([
  * components always start their own lines, so converting a tag in a table
  * cell, a heading or among paragraph text would move or split that content.
  * A paragraph that holds only components (as `<Note>Hi</Note>` does) is a
- * block position, as MDX itself reads it.
+ * block position, as MDX itself reads it. The same holds within each component:
+ * its body is either text or components.
  */
 function findInlineTags(
   source: string,
@@ -1067,30 +1142,40 @@ function findInlineTags(
   if (ranges.length === 0) return inline;
   let index = 0;
   let group: FoundTag[] = [];
+  // Where the last tag before the group ends: a multi-line tag can reach into the range.
+  let earlier = bodyStart;
+  let previous = bodyStart;
   const flush = (): void => {
     if (group.length === 0) return;
     const range = ranges[index];
-    // Depth is relative to the range: closers may end components opened before it,
-    // so only text at the outermost depth reached lies outside every component.
-    let depth = 0;
-    let outermost = 0;
-    const text: Array<{ start: number; end: number; depth: number }> = [];
-    let position = range.start;
+    // One level for each component body, and for what surrounds the components: its tags, and
+    // whether it has text. Closers may end components opened before the range.
+    type Level = { tags: FoundTag[]; text: boolean };
+    const levels: Level[] = [{ tags: [], text: false }];
+    const open = [levels[0]];
+    let position = Math.max(range.start, earlier);
+    const addText = (end: number): void => {
+      if (/[^ \t\r\n]/u.test(source.slice(position, end))) open.at(-1)!.text = true;
+    };
+    const enter = (at: number): void => {
+      const level: Level = { tags: [], text: false };
+      levels.push(level);
+      open.splice(at, 0, level);
+    };
     for (const tag of group) {
-      text.push({ start: position, end: tag.start, depth });
-      if (tag.kind === "open") depth++;
-      else if (tag.kind === "close") outermost = Math.min(outermost, --depth);
+      addText(tag.start);
       position = tag.end;
+      if (tag.kind === "close") {
+        if (open.length === 1) enter(0);
+        open.pop();
+      }
+      open.at(-1)!.tags.push(tag);
+      if (tag.kind === "open") enter(open.length);
     }
-    text.push({ start: position, end: range.end, depth });
-    if (
-      range.type !== "paragraph" ||
-      text.some(
-        (segment) =>
-          segment.depth === outermost && /\S/u.test(source.slice(segment.start, segment.end)),
-      )
-    )
-      for (const tag of group) inline.set(tag.start, INLINE_CONTEXTS.get(range.type)!);
+    addText(range.end);
+    for (const level of levels)
+      if (range.type !== "paragraph" || level.text)
+        for (const tag of level.tags) inline.set(tag.start, INLINE_CONTEXTS.get(range.type)!);
     group = [];
   };
   for (let cursor = bodyStart; ;) {
@@ -1100,9 +1185,12 @@ function findInlineTags(
     while (index < ranges.length && ranges[index].end <= tag.start) {
       flush();
       index++;
+      earlier = previous;
     }
+    previous = tag.end;
     if (index >= ranges.length) break;
     if (tag.start >= ranges[index].start) group.push(tag);
+    else earlier = tag.end;
   }
   if (index < ranges.length) flush();
   return inline;

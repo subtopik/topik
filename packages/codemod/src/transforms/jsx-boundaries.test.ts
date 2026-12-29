@@ -36,6 +36,25 @@ describe("Markdown contexts in JSX bodies", () => {
     }
   });
 
+  test.each(["- list", "1. list", "> quote"])(
+    "finishes when %j follows a tag with attributes on several lines",
+    (container) => {
+      for (const eol of ["\n", "\r\n", "\r"])
+        for (const before of ["", "---\n\n", "Text\n\n"]) {
+          const body = `${before}<Card\n  title="a"\n  href="/next">\n${container}\n</Card>\n`;
+          const result = transformMintlify(body.replaceAll("\n", eol));
+          expect(result.warnings).toEqual([]);
+          expect(result.content).toContain(`${eol}${container}${eol}`);
+          expect(validateTopikContent(result.content).ok).toBe(true);
+        }
+    },
+  );
+
+  test.each(["> ", "- "])("ends a header where the prefix %j does", (prefix) => {
+    const source = `${prefix}<Card\n|---|---|\n`;
+    expect(transformMintlify(source)).toMatchObject({ content: source, changed: false });
+  });
+
   test.each(["", " ", "  ", "   "])("uses parser flow positions with prefix %j", (prefix) => {
     const continuation = prefix.replaceAll("-", " ");
     const body = `${prefix}<Note>\n${continuation}Use a single \` as delimiter.\n${continuation}</Note>\n\n\`example\`\n`;
@@ -52,7 +71,9 @@ describe("Markdown contexts in JSX bodies", () => {
     const result = transformMintlify(body);
     expect(result).toMatchObject({ content: body, changed: false });
     expect(result.warnings).toEqual([
-      expect.objectContaining({ message: expect.stringContaining("Markdown list or blockquote") }),
+      expect.objectContaining({
+        message: expect.stringContaining("Markdown list, blockquote or footnote"),
+      }),
     ]);
   });
 

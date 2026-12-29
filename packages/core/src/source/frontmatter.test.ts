@@ -543,3 +543,35 @@ test.each(["", "\uFEFF", "\uFEFF\uFEFF"])(
       );
   },
 );
+
+test.each(["\n", "\r\n"])(
+  "removing the last field keeps a block scalar before it, with a body ending in %j",
+  async (eol) => {
+    for (const [scalar, description] of [
+      ["|+\n  one\n\n", "one\n\n"],
+      [">+\n  one\n\n\n", "one\n\n\n"],
+      ["|\n  one\n\n", "one\n"],
+      ["|-\n  one\n", "one"],
+    ]) {
+      const body = "# A\n\nText.\n".replaceAll("\n", eol);
+      const project = await projectFor(
+        `---\nweight: -1.5\ndescription: ${scalar}tags: [x]\n---\n${body}`,
+      );
+      const desired = structuredClone(project.compilation.resources);
+      const guide = desired.find((resource): resource is Guide => resource.type === "Guide")!;
+      expect(guide.spec.description).toBe(description);
+      delete guide.spec.tags;
+      const result = await planSourceUpdates({
+        project,
+        expectedTreeDigest: project.treeDigest,
+        packageCohort: cohort,
+        desiredResources: desired,
+        operations: [{ kind: "update", resource: `Guide/${guide.name}` }],
+        authority: authority(project),
+      });
+      expect(result.ok, JSON.stringify(result)).toBe(true);
+      if (!result.ok) return;
+      expect(result.plan.candidate.compilation.resources).toEqual(desired);
+    }
+  },
+);

@@ -10,6 +10,7 @@ import { TOPIK_PREVIEW_PROTOCOL, type PreviewState } from "./preview";
 import {
   previewErrorDiagnostics,
   previewResultDiagnostics,
+  resourcesByPath,
   type ResourcesByPath,
 } from "./watch-diagnostics";
 
@@ -142,7 +143,7 @@ export async function watch(options: WatchOptions): Promise<Watcher> {
     }
   }
   // Diagnostics name the resource whose source they are in, from the last success.
-  let resourcesByPath: ResourcesByPath = new Map();
+  let resources: ResourcesByPath = new Map();
   function publish(patch: Partial<PreviewState>) {
     const { omittedDiagnostics: _previous, ...rest } = state;
     const next: PreviewState = { ...rest, ...patch, sequence: state.sequence + 1 };
@@ -202,24 +203,18 @@ export async function watch(options: WatchOptions): Promise<Watcher> {
         if (revision !== requested) continue;
         payloads.clear();
         for (const payload of result.payloads) payloads.set(payload.path, payload);
-        const paths = new Map<string, { type: string; name: string }>();
-        for (const source of result.provenance ?? [])
-          for (const [key, path] of Object.entries(source.sourcePathsByResource)) {
-            const separator = key.indexOf("/");
-            paths.set(path, { type: key.slice(0, separator), name: key.slice(separator + 1) });
-          }
-        resourcesByPath = paths;
+        resources = resourcesByPath(result.provenance ?? []);
         publish({
           status: "ready",
           generation: (state.generation ?? 0) + 1,
-          ...previewResultDiagnostics(result.diagnostics, resourcesByPath),
+          ...previewResultDiagnostics(result.diagnostics, resources),
           resources: result.resources,
           payloads: result.payloads.map(({ bytes: _bytes, ...descriptor }) => descriptor),
         });
       } catch (error) {
         if (closed || watchFailed) return;
         if (revision !== requested) continue;
-        publish({ status: "error", ...previewErrorDiagnostics(error, resourcesByPath) });
+        publish({ status: "error", ...previewErrorDiagnostics(error, resources) });
         // State-only consumers are supported: no error listener is not a crash.
         reportError(error, "Compilation failed");
       }

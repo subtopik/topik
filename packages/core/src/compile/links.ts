@@ -239,6 +239,8 @@ export async function compileResourceLinksInSession(
       diagnostics.push(
         ...withFileLines(diagnostics.splice(firstDiagnostic), input.bodyLinesByResource?.[key]),
       );
+      for (const diagnostic of diagnostics.slice(firstDiagnostic))
+        diagnosticResources.set(diagnostic, { type: resource.type, name: resource.name });
       firstDiagnostic = diagnostics.length;
     };
     const directory = input.sourceDirectoriesByResource?.[key] ?? "";
@@ -467,6 +469,18 @@ export async function compileResourceLinksInSession(
     diagnostics,
     references,
   };
+}
+
+const diagnosticResources = new WeakMap<TopikContentDiagnostic, { type: string; name: string }>();
+
+/**
+ * @internal The resource whose content holds the link a diagnostic is about. Several resources can
+ * share one file, and a link can be broken in only some of them.
+ */
+export function linkDiagnosticResource(
+  diagnostic: TopikContentDiagnostic,
+): { type: string; name: string } | undefined {
+  return diagnosticResources.get(diagnostic);
 }
 
 function validateFragment(

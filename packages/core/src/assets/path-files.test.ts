@@ -26,6 +26,7 @@ import {
   type PortableAssetFileDescriptor,
 } from "./index";
 import {
+  classifyPortableNavigationPath,
   readPortableAssetFileWithReadHookForTest,
   readPortableAssetFileWithTraversalHookForTest,
   withIsolatedSourceRoot,
@@ -834,6 +835,37 @@ describe("descriptor-anchored filesystem reads", () => {
     },
   );
 });
+
+test.skipIf(process.platform === "win32")(
+  "refuses a symbolic root however its path is spelled",
+  async () => {
+    const parent = await mkdtemp(join(tmpdir(), "topik-root-spelling-"));
+    try {
+      await mkdir(join(parent, "actual", "sub"), { recursive: true });
+      await writeFile(join(parent, "actual", "data.txt"), "x", { mode: 0o644 });
+      await symlink("actual", join(parent, "alias"), "dir");
+      for (const suffix of ["", "/", "//", "/.", "/./", "/sub/.."]) {
+        const read = (name: string) =>
+          readPortableAssetFile({ root: `${parent}/${name}${suffix}`, path: "data.txt" });
+        expect(await read("actual"), suffix).toMatchObject({ ok: true });
+        expect(await read("alias"), suffix).toMatchObject({ ok: false });
+        const classify = (name: string) =>
+          classifyPortableNavigationPath({ root: `${parent}/${name}${suffix}`, path: "sub" });
+        expect(await classify("actual"), suffix).toBe("directory");
+        expect(await classify("alias"), suffix).toBe("other");
+      }
+      // The parent of the link's target is not the directory that holds the link.
+      await symlink("actual/sub", join(parent, "deep"), "dir");
+      await mkdir(join(parent, "sub"));
+      await writeFile(join(parent, "data.txt"), "other", { mode: 0o644 });
+      const root = `${parent}/deep/..`;
+      expect(await readPortableAssetFile({ root, path: "data.txt" })).toMatchObject({ ok: false });
+      expect(await classifyPortableNavigationPath({ root, path: "sub" })).toBe("other");
+    } finally {
+      await rm(parent, { recursive: true, force: true });
+    }
+  },
+);
 
 async function createMinimalWorktree(root: string): Promise<void> {
   await mkdir(join(root, ".git", "objects"), { recursive: true });

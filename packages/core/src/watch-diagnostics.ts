@@ -9,6 +9,7 @@ import {
   publicCompileErrorMessage,
   publicCompileReasonMessage,
 } from "./compile/public-errors";
+import { linkDiagnosticResource } from "./compile/links";
 import { CompileError } from "./compile/shared";
 import {
   PREVIEW_DIAGNOSTIC_LIMIT,
@@ -16,8 +17,25 @@ import {
   type PreviewDiagnosticLocation,
 } from "./preview";
 
-/** Root-relative source path of each resource, from the last successful generation. */
-export type ResourcesByPath = ReadonlyMap<string, { type: string; name: string }>;
+/**
+ * The resource of each root-relative source path, from the last successful generation. A path that
+ * several resources share is undefined: it does not say which of them a diagnostic is about.
+ */
+export type ResourcesByPath = ReadonlyMap<string, { type: string; name: string } | undefined>;
+
+/** @internal Index the `type/name` keys of compiled sources by path. */
+export function resourcesByPath(
+  sources: readonly { sourcePathsByResource: Readonly<Record<string, string>> }[],
+): ResourcesByPath {
+  const paths = new Map<string, { type: string; name: string } | undefined>();
+  for (const source of sources)
+    for (const [key, path] of Object.entries(source.sourcePathsByResource)) {
+      const separator = key.indexOf("/");
+      const resource = { type: key.slice(0, separator), name: key.slice(separator + 1) };
+      paths.set(path, paths.has(path) ? undefined : resource);
+    }
+  return paths;
+}
 
 export interface PreviewDiagnostics {
   diagnostics: PreviewDiagnostic[];
@@ -39,6 +57,7 @@ function located(
   resources: ResourcesByPath,
   line?: number,
   column?: number,
+  known?: { type: string; name: string },
 ): Pick<PreviewDiagnostic, "location" | "resource"> {
   if (path === undefined) return {};
   // A preview location separates with `/`, and resources are keyed the same way.
@@ -50,7 +69,7 @@ function located(
     const safeColumn = positive(column);
     if (safeColumn !== undefined) location.column = safeColumn;
   }
-  const resource = resources.get(slashPath);
+  const resource = known ?? resources.get(slashPath);
   return { location, ...(resource ? { resource: { ...resource } } : {}) };
 }
 
@@ -71,7 +90,13 @@ function fromContent(
     id: safe.id,
     message: safe.message,
     severity,
-    ...located(shownPath(safe.file), resources, safe.lines[0], safe.column),
+    ...located(
+      shownPath(safe.file),
+      resources,
+      safe.lines[0],
+      safe.column,
+      linkDiagnosticResource(diagnostic),
+    ),
   };
 }
 

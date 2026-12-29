@@ -8,6 +8,7 @@ import { PREVIEW_DIAGNOSTIC_LIMIT } from "./preview";
 import {
   previewErrorDiagnostics,
   previewResultDiagnostics,
+  resourcesByPath,
   type ResourcesByPath,
 } from "./watch-diagnostics";
 
@@ -21,6 +22,20 @@ function diagnostic(
 ): TopikContentDiagnostic {
   return { message: "Something is off.", lines: [], ...overrides } as TopikContentDiagnostic;
 }
+
+test("a path that several resources share names none of them", () => {
+  const shared = resourcesByPath([
+    { sourcePathsByResource: { "WikiPage/a": "home.md", "WikiPage/c": "other.md" } },
+    { sourcePathsByResource: { "WikiPage/b": "home.md" } },
+    { sourcePathsByResource: { "WikiPage/d": "home.md" } },
+  ]);
+  const at = (file: string) => {
+    const error = new CompileError([diagnostic({ id: "unknown-tag", level: "error", file })]);
+    return previewErrorDiagnostics(error, shared).diagnostics[0];
+  };
+  expect(at("home.md")).not.toHaveProperty("resource");
+  expect(at("other.md")).toMatchObject({ resource: { type: "WikiPage", name: "c" } });
+});
 
 describe("previewErrorDiagnostics", () => {
   test("locates content diagnostics by path, line and column and names their resource", () => {

@@ -226,11 +226,14 @@ export async function classifyPortableNavigationPath(
   }
 
   const handles: FileHandle[] = [];
+  // With a trailing separator or dot, the path of a symbolic link names its target.
+  const rootPath = resolve(options.root);
   try {
-    const expectedRoot = await lstat(options.root, { bigint: true });
+    const expectedRoot = await lstat(rootPath, { bigint: true });
     if (!expectedRoot.isDirectory() || expectedRoot.isSymbolicLink()) return "other";
+    if (!(await namesDirectory(options.root, expectedRoot))) return "other";
     const root = await open(
-      options.root,
+      rootPath,
       constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
     );
     handles.push(root);
@@ -268,8 +271,9 @@ async function classifyPortableNavigationPathByPath(
 ): Promise<PortableNavigationPathKind> {
   try {
     let current = resolve(root);
-    const rootStat = await lstat(current);
+    const rootStat = await lstat(current, { bigint: true });
     if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) return "other";
+    if (!(await namesDirectory(root, rootStat))) return "other";
     for (const component of path.split("/")) {
       current = join(current, component);
       const entry = await lstat(current);
@@ -279,6 +283,12 @@ async function classifyPortableNavigationPathByPath(
   } catch (error) {
     return isMissingFilesystemError(error) ? "missing" : "other";
   }
+}
+
+/** Resolving `link/..` as text can give another directory than the filesystem does. */
+async function namesDirectory(path: string, directory: BigIntStats): Promise<boolean> {
+  const named = await stat(path, { bigint: true });
+  return named.dev === directory.dev && named.ino === directory.ino;
 }
 
 function isMissingFilesystemError(error: unknown): boolean {
@@ -402,20 +412,28 @@ async function readPortableAssetFileAnchored(
   const directoryHandles: FileHandle[] = [];
   const gitBoundaryFingerprints: string[] = [];
   let fileHandle: FileHandle | undefined;
+  // With a trailing separator or dot, the path of a symbolic link names its target.
+  const rootPath = resolve(options.root);
   try {
     // A retargeted ancestor symlink changes which tree supplies the bytes, so the root is
     // resolved for every read.
-    const { canonicalRoot, rootIdentity } = await canonicalRootIdentity(resolve(options.root));
-    const expectedRoot = await lstat(options.root, { bigint: true });
+    const { canonicalRoot, rootIdentity } = await canonicalRootIdentity(rootPath);
+    const expectedRoot = await lstat(rootPath, { bigint: true });
     if (!expectedRoot.isDirectory() || expectedRoot.isSymbolicLink()) {
       return fail({
         message: "Resource root is not a stable directory",
         reason: expectedRoot.isSymbolicLink() ? "symbolic-link" : "special-file",
       });
     }
+    if (!(await namesDirectory(options.root, expectedRoot))) {
+      return fail({
+        message: "Resource root passes through a symbolic link",
+        reason: "symbolic-link",
+      });
+    }
 
     const rootHandle = await open(
-      options.root,
+      rootPath,
       constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
     );
     directoryHandles.push(rootHandle);
@@ -579,6 +597,12 @@ async function readPortableAssetFileByPath(
     }
     if (`${rootStat.dev}:${rootStat.ino}` !== rootIdentity) {
       return changed("Resource root changed after it was resolved");
+    }
+    if (!(await namesDirectory(options.root, rootStat))) {
+      return fail({
+        message: "Resource root passes through a symbolic link",
+        reason: "symbolic-link",
+      });
     }
 
     const components = options.path.split("/");

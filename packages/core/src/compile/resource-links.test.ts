@@ -416,6 +416,77 @@ test("rejects undeclared source-file links instead of packaging their Markdown a
   });
 });
 
+test.each(["warning", "off"] as const)(
+  "links: %s does not publish an undeclared Markdown file as a download",
+  async (links) => {
+    const dir = await fixture({
+      ".topik.yaml": manifest,
+      "docs/wiki.yaml": wikiConfig,
+      "docs/pages/start.md":
+        "# Overview\n\n[A](draft.md) [B](draft.MDX) [C](draft.markdown) [D](notes.txt)\n",
+      "docs/pages/draft.md": "# Draft\n",
+      "docs/pages/draft.MDX": "# Draft\n",
+      "docs/pages/draft.markdown": "# Draft\n",
+      "docs/pages/notes.txt": "Notes",
+      "guides/collection.yaml": guideConfig,
+      "guides/install.md": "# Install\n",
+    });
+    const result = await compileManifest({ dir, validation: { links } });
+    expect(result.payloads).toHaveLength(1);
+    const page = result.resources.find((resource) => resource.type === "WikiPage");
+    expect(page?.spec.content.value).toMatch(
+      /^# Overview\n\n\[A\]\(draft\.md\) \[B\]\(draft\.MDX\) \[C\]\(draft\.markdown\) \[D\]\(asset:/,
+    );
+    expect(result.diagnostics.map(({ id }) => id)).toEqual(
+      links === "off" ? [] : Array(3).fill("link-page-not-found"),
+    );
+  },
+);
+
+test("standalone compilation reports invalid content before links to that page", async () => {
+  const invalid = "---\nid: b\nslug: b\ntitle: B\n---\n{% unknown /%}\n";
+  const page = "---\nid: a\nslug: a\ntitle: A\n---\n[B](b.md) [Bare](b) [Gone](gone.md)\n";
+  const wiki = await fixture({
+    "wiki.yaml": "id: docs\ntitle: Docs\nnavigation: [a, b]\n",
+    "a.md": page,
+    "b.md": invalid,
+  });
+  const course = await fixture({
+    "course.yaml":
+      "id: docs\ntitle: Docs\nslug: docs\nmodules: [{id: m, title: M, slug: m, pages: [a, b]}]\n",
+    "a.md": page,
+    "b.md": invalid,
+  });
+  const guides = await fixture({
+    "collection.yaml": "id: docs\ntitle: Docs\n",
+    "a.md": page,
+    "b.md": invalid,
+  });
+  for (const compile of [
+    () => compileWiki({ dir: wiki }),
+    () => compileCourse({ dir: course }),
+    () => compileGuides({ dir: guides }),
+  ])
+    await expect(compile()).rejects.toMatchObject({
+      // The missing page is still reported; links to the invalid page wait for its content.
+      diagnostics: [
+        { id: "tag-undefined", file: "b.md" },
+        { id: "link-page-not-found", file: "a.md" },
+      ],
+    });
+  // An image needs a name generator, which must not be the only thing reported either.
+  for (const dir of [wiki, course, guides])
+    await writeFile(join(dir, "a.md"), page.replace("[Gone](gone.md)", "![Image](test.png)"));
+  for (const compile of [
+    () => compileWiki({ dir: wiki }),
+    () => compileCourse({ dir: course }),
+    () => compileGuides({ dir: guides }),
+  ])
+    await expect(compile()).rejects.toMatchObject({
+      diagnostics: [{ id: "tag-undefined", file: "b.md" }],
+    });
+});
+
 test("broken cross-resource fragments report the linking project-relative source", async () => {
   const dir = await fixture({
     ".topik.yaml": manifest,

@@ -1,5 +1,5 @@
 import { posix } from "node:path";
-import { expect, test } from "vite-plus/test";
+import { describe, expect, test } from "vite-plus/test";
 import type { Resource } from "../resource";
 import type { WikiNavNode } from "@topik/schema/wiki/v1";
 import { resolveCourseContentHref, resolveCourseNavigation } from "../course-navigation";
@@ -490,4 +490,333 @@ test.each(
     ),
   ).toBe(true);
   await noop(project, kind);
+});
+
+test.each(["wiki", "course"] as const)(
+  "a saved %s link keeps its page when the moved document has a new neighbour",
+  async (kind) => {
+    const doc = (name: string, body: string) =>
+      `---\nid: ${name}\nslug: ${name}\ntitle: ${name}\n---\n${body}\n`;
+    const project = await readSourceProject({
+      tree: [
+        file(
+          ".topik.yaml",
+          `version: 1\nnamespace: test\nsources: [{kind: ${kind}, config: main.yaml}, {kind: collection, config: sub/collection.yaml}]\n`,
+        ),
+        file(
+          "main.yaml",
+          kind === "wiki"
+            ? "id: main\ntitle: Main\nnavigation: [home, b]\n"
+            : "id: main\ntitle: Main\nslug: main\nmodules: [{id: m, title: M, slug: m, pages: [home, b]}]\n",
+        ),
+        file("sub/collection.yaml", "id: sub\ntitle: Guides\ninclude: [b.md]\n"),
+        file("home.md", doc("home", "[Read](b.md)")),
+        file("b.md", doc("b", "Target")),
+        file("sub/b.md", doc("other", "Unrelated")),
+      ],
+    });
+    const key = kind === "wiki" ? "WikiPage/home" : "CoursePage/home";
+    const saved =
+      kind === "wiki"
+        ? { referenceContexts: { [key]: project.wikiContexts["Wiki/main"] } }
+        : { courseReferenceContexts: { [key]: project.courseContexts["Course/main"] } };
+    const target = `ref://${kind}-page/b`;
+    const update = async (
+      from: SourceProject,
+      desiredResources: readonly Resource[],
+      operation: SourceResourceOperation,
+      retained = {},
+    ) => {
+      const result = await planSourceUpdates({
+        project: from,
+        packageCohort: cohort,
+        expectedTreeDigest: from.treeDigest,
+        desiredResources: [...desiredResources],
+        operations: [operation],
+        authority: { ...authority(from), create: ["sub/home.md"] },
+        ...retained,
+      });
+      if (!result.ok) throw new Error(JSON.stringify(result));
+      return readSourceProject({ tree: result.plan.candidate.tree });
+    };
+    const moved = await update(project, project.compilation.resources, {
+      kind: "move",
+      resource: key,
+      path: "sub/home.md",
+    });
+    const desired = structuredClone(moved.compilation.resources);
+    getPage(desired).spec.content.value = "Edited [Read](b.md)\n";
+    const edited = await update(moved, desired, { kind: "update", resource: key }, saved);
+    expect(getPage(edited.compilation.resources).spec.content.value).toBe(
+      `Edited [Read](${target})\n`,
+    );
+  },
+);
+
+test.each(["wiki", "course"] as const)(
+  "a saved %s root folder link keeps its spelling after a move",
+  async (kind) => {
+    const project = await readSourceProject({
+      tree: tree(
+        kind,
+        [
+          { path: "home.md", name: "home" },
+          { path: "other.md", name: "other" },
+        ],
+        [{ path: "files/index.md", name: "landing" }],
+      ),
+    });
+    const key = `${kind === "wiki" ? "WikiPage" : "CoursePage"}/home`;
+    let current = project;
+    for (const body of [undefined, "[Read](/files/)\n"]) {
+      const desired = structuredClone(current.compilation.resources);
+      if (body) getPage(desired).spec.content.value = body;
+      const result = await planSourceUpdates({
+        project: current,
+        packageCohort: cohort,
+        expectedTreeDigest: current.treeDigest,
+        desiredResources: desired,
+        operations: [
+          body
+            ? { kind: "update", resource: key }
+            : { kind: "move", resource: key, path: "sub/home.md" },
+        ],
+        authority: { ...authority(current), create: body ? [] : ["sub/home.md"] },
+        ...(body ? contexts(project, kind, key) : {}),
+      });
+      if (!result.ok) throw new Error(JSON.stringify(result));
+      current = await readSourceProject({ tree: result.plan.candidate.tree });
+    }
+    const source = current.tree.find(({ path }) => path === "sub/home.md")!;
+    expect(decodeSource(source.bytes)).toContain("[Read](/files/)");
+    expect(getPage(current.compilation.resources).spec.content.value).toBe(
+      "[Read](ref://guide/landing)\n",
+    );
+  },
+);
+
+/** `home.md` moves, then its body is saved again with the navigation from before the move. */
+async function saveAfterMove(
+  kind: "wiki" | "course",
+  options: {
+    path: string;
+    body: string;
+    pages?: Declaration[];
+    guides?: Declaration[];
+    added?: ReturnType<typeof file>[];
+    from?: string;
+    /** Changes the files of the moved project. */
+    change?: (tree: ReturnType<typeof file>[]) => ReturnType<typeof file>[];
+  },
+) {
+  const project = await readSourceProject({
+    tree: tree(
+      kind,
+      [
+        { path: options.from ?? "home.md", name: "home", body: `${options.body}\n` },
+        ...(options.pages ?? []),
+      ],
+      options.guides,
+    ),
+  });
+  const key = `${kind === "wiki" ? "WikiPage" : "CoursePage"}/home`;
+  const move = await planSourceUpdates({
+    project,
+    packageCohort: cohort,
+    expectedTreeDigest: project.treeDigest,
+    desiredResources: project.compilation.resources,
+    operations: [{ kind: "move", resource: key, path: options.path }],
+    authority: { ...authority(project), create: [options.path] },
+  });
+  if (!move.ok) throw new Error(JSON.stringify(move));
+  const files = [
+    ...move.plan.candidate.tree.map((entry) =>
+      options.added && entry.path === ".topik.yaml"
+        ? file(
+            entry.path,
+            decodeSource(entry.bytes).replace(
+              '"sources":[',
+              '"sources":[{"kind":"collection","config":"files/collection.yaml"},',
+            ),
+          )
+        : file(entry.path, decodeSource(entry.bytes)),
+    ),
+    ...(options.added ?? []),
+  ];
+  const moved = await readSourceProject({ tree: options.change?.(files) ?? files });
+  const desired = structuredClone(moved.compilation.resources);
+  getPage(desired).spec.content.value = `Edited ${options.body}\n`;
+  const result = await planSourceUpdates({
+    project: moved,
+    packageCohort: cohort,
+    expectedTreeDigest: moved.treeDigest,
+    desiredResources: desired,
+    operations: [{ kind: "update", resource: key }],
+    authority: authority(moved),
+    ...contexts(project, kind, key),
+  });
+  if (!result.ok) return result;
+  const edited = await readSourceProject({ tree: result.plan.candidate.tree });
+  return getPage(edited.compilation.resources).spec.content.value;
+}
+const files = { path: "files.md", name: "files" };
+const landing = { path: "files/index.md", name: "landing" };
+
+describe.each(["wiki", "course"] as const)("a saved %s link to a folder", (kind) => {
+  test("keeps its landing page when the document is renamed in its directory", async () => {
+    expect(
+      await saveAfterMove(kind, {
+        path: "new.md",
+        body: "[Read](files)",
+        pages: [files],
+        guides: [landing],
+      }),
+    ).toBe("Edited [Read](ref://guide/landing)\n");
+  });
+
+  test("keeps its landing page when the same Wiki or Course owns it", async () => {
+    expect(
+      await saveAfterMove(kind, {
+        path: "sub/home.md",
+        body: "[Read](files/) [Root](/files/)",
+        pages: [landing],
+      }),
+    ).toBe(`Edited [Read](ref://${kind}-page/landing) [Root](ref://${kind}-page/landing)\n`);
+  });
+
+  test.each(["../files/", "%2Ffiles/"])(
+    "keeps %s, which means the same after a move",
+    async (href) => {
+      expect(
+        await saveAfterMove(kind, {
+          from: "from/home.md",
+          path: "sub/home.md",
+          body: `[Read](${href})`,
+          guides: [landing],
+        }),
+      ).toBe("Edited [Read](ref://guide/landing)\n");
+    },
+  );
+
+  test("keeps its own landing page when another page has replaced it", async () => {
+    expect(
+      await saveAfterMove(kind, {
+        path: "sub/home.md",
+        body: "[Read](files/)",
+        pages: [landing, { path: "other.md", name: "other" }],
+        // The landing page and the other page exchange their files.
+        change: (tree) =>
+          tree.map((entry) =>
+            entry.path === "files/index.md"
+              ? { ...entry, path: "other.md" }
+              : entry.path === "other.md"
+                ? { ...entry, path: "files/index.md" }
+                : entry,
+          ),
+      }),
+    ).toBe(`Edited [Read](ref://${kind}-page/landing)\n`);
+  });
+
+  test("is refused when the folder has moved with the document", async () => {
+    expect(
+      await saveAfterMove(kind, {
+        path: "sub/home.md",
+        body: "[Read](files)",
+        pages: [files],
+        guides: [landing],
+        change: (tree) =>
+          tree.map((entry) =>
+            entry.path.startsWith("files/")
+              ? { ...entry, path: `sub/${entry.path}` }
+              : entry.path === ".topik.yaml"
+                ? file(
+                    entry.path,
+                    decodeSource(entry.bytes).replace("files/coll", "sub/files/coll"),
+                  )
+                : entry.path === "sub/home.md"
+                  ? file(entry.path, decodeSource(entry.bytes).replace("../files/", "files/"))
+                  : entry,
+          ),
+      }),
+    ).toMatchObject({ ok: false, diagnostics: [{ code: "reference-unrepresentable" }] });
+  });
+
+  test.each([
+    ["", ""],
+    [" and links to the page", ` [Page](ref://${kind}-page/files)`],
+  ])(
+    "is refused when its landing page took the page's name beside a document%s",
+    async (_name, other) => {
+      const result = await saveAfterMove(kind, {
+        path: "sub/home.md",
+        body: `[Read](files?token=private)${other}`,
+        pages: [files],
+        guides: [landing],
+        change: (tree) =>
+          tree
+            .map((entry) =>
+              entry.path.startsWith("files/")
+                ? {
+                    ...entry,
+                    path: entry.path
+                      .replace("files/index", "files/")
+                      .replace("files/", "sub/")
+                      .replace("sub/.md", "sub/files.md"),
+                  }
+                : entry.path === ".topik.yaml"
+                  ? file(entry.path, decodeSource(entry.bytes).replace("files/coll", "sub/coll"))
+                  : entry.path === "sub/home.md"
+                    ? file(
+                        entry.path,
+                        decodeSource(entry.bytes).replace("../files/index.md", "files.md"),
+                      )
+                    : entry,
+            )
+            .map((entry) =>
+              entry.path === "sub/collection.yaml"
+                ? file(entry.path, "id: guides\ntitle: Guides\ninclude: [files.md]\n")
+                : entry,
+            ),
+      });
+      expect(result).toMatchObject({
+        ok: false,
+        diagnostics: [{ code: "reference-unrepresentable" }],
+      });
+      expect(JSON.stringify(result)).not.toContain("private");
+    },
+  );
+
+  test("keeps a public route apart from a folder of its name", async () => {
+    const route = kind === "wiki" ? "/files" : "/basics/files";
+    expect(
+      await saveAfterMove(kind, {
+        path: "sub/home.md",
+        body: `[Route](${route}) [Folder](/files/)`,
+        pages: [files],
+        guides: [landing],
+      }),
+    ).toBe(`Edited [Route](ref://${kind}-page/files) [Folder](ref://guide/landing)\n`);
+  });
+
+  test.each([
+    ["has its landing page elsewhere", { pages: [], guides: [landing] }],
+    ["shares its name with a page", { pages: [files], guides: [landing] }],
+    [
+      "is newer than the page of its name",
+      {
+        pages: [files],
+        added: [
+          file("files/collection.yaml", "id: files\ntitle: Files\n"),
+          file("files/index.md", "---\nid: landing\nslug: landing\ntitle: L\n---\n# Landing\n"),
+        ],
+      },
+    ],
+  ])("is refused after a move to another directory when the folder %s", async (_name, options) => {
+    expect(
+      await saveAfterMove(kind, { path: "sub/home.md", body: "[Read](files)", ...options }),
+    ).toMatchObject({
+      ok: false,
+      diagnostics: [{ code: "reference-unrepresentable" }],
+    });
+  });
 });

@@ -137,6 +137,12 @@ export interface SourceReferenceRepair {
   target: string;
 }
 
+export interface SavedPosition {
+  path: string;
+  /** Page that the retained navigation names for a link, as a resource key. */
+  target: (href: string) => string | undefined;
+}
+
 /** Interpret freshly supplied source paths before a scope-local Wiki/Course transport pass. */
 export function prepareSourceResourceReferences(
   resource: ContentResource,
@@ -150,6 +156,8 @@ export function prepareSourceResourceReferences(
   originalInventory: ReadonlySet<string>,
   currentInventory: ReadonlySet<string>,
   isOwnSource: OwnSource,
+  /** Where the retained context places a document that has moved to another directory since. */
+  savedPosition: () => SavedPosition | undefined,
 ): SourceDocumentProvenance | undefined {
   const supplied: SourceDocumentProvenance["references"][number][] = [];
   const rewritten = rewriteTopikNavigationReferences(
@@ -162,6 +170,52 @@ export function prepareSourceResourceReferences(
         isSourceNonPageReference(reference, document?.path ?? path, directory, originalInventory)
       )
         return undefined;
+      // The file now beside a moved document is not what its author linked to.
+      const saved = document && savedPosition();
+      if (
+        saved &&
+        resolveSourceReferencePath(reference.href, saved.path, directory) !==
+          resolveSourceReferencePath(reference.href, document.path, directory)
+      ) {
+        const page = saved.target(reference.href);
+        const landingAt = (position: string) =>
+          resolveSourcePathReference(
+            reference.href,
+            position,
+            directory,
+            originalPaths,
+            base,
+            originalInventory,
+            isOwnSource,
+          );
+        // The link itself stays out of the message: its query can be private.
+        const refuse = () =>
+          failSourcePlan(
+            "reference-unrepresentable",
+            "A saved link names a folder, and its document has moved since. Link to the landing page of the folder instead.",
+            `${resource.type}/${resource.name}`,
+          );
+        // The retained navigation covers its own pages only. It cannot tell whether a folder of
+        // another source, which comes before a page of its name, had this landing page then.
+        // The folder may have moved together with the document.
+        for (const position of page ? [saved.path, document.path] : [saved.path]) {
+          if (!isSourceFolderReference(reference.href, position, directory, originalInventory))
+            continue;
+          const landing = landingAt(position);
+          if (landing && !(page && isOwnSource(landing))) refuse();
+        }
+        if (page) {
+          // Or its landing page may now be the file beside the document, which still links to it.
+          const beside = landingAt(document.path);
+          if (
+            beside &&
+            !isOwnSource(beside) &&
+            document.references.some(({ target }) => target === `${beside.type}/${beside.name}`)
+          )
+            refuse();
+          return undefined;
+        }
+      }
       // Preserve public-route interpretation for scope-local transport, including
       // when a different declared source has a folder at the same filesystem path.
       if (sourcePublicRouteTarget(resource, reference.href, originalPaths, base)) return undefined;

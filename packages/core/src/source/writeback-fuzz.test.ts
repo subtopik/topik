@@ -11,7 +11,7 @@
  * CI runs a fixed seed. `vp run fuzz` explores, as for the content properties.
  */
 import { posix } from "node:path";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, test } from "vite-plus/test";
 import type { Wiki, WikiNavNode } from "@topik/schema/wiki/v1";
 import type { WikiPage } from "@topik/schema/wiki-page/v1";
@@ -229,12 +229,19 @@ const COURSE_EDITS = new Set<Edit["kind"]>([
   "page-module",
   "page-slug",
 ]);
+/** One edit of each kind, in the order of `EDITS`. */
+const EDIT_SAMPLES = await Promise.all(
+  EDITS.map(async ({ arbitrary }) => {
+    const [edit] = await fc.sample(arbitrary, { seed: SEED, numRuns: 1 });
+    return edit;
+  }),
+);
 /** Edits of the kinds that apply to a project's sources. */
 const editsFor = (model: SourceProjectModel) =>
   fc.array(
     fc.oneof(
-      ...EDITS.filter(({ arbitrary }) => {
-        const [kind] = fc.sample(arbitrary, 1).map((edit) => edit.kind);
+      ...EDITS.filter((_, index) => {
+        const { kind } = EDIT_SAMPLES[index];
         return (
           (model.collection || !GUIDE_EDITS.has(kind)) && (model.course || !COURSE_EDITS.has(kind))
         );
@@ -1127,7 +1134,7 @@ let completeSample: Promise<{ model: SourceProjectModel; project: SourceProject 
 const completeProjects = () =>
   (completeSample ??= (async () => {
     const result = [];
-    for (const model of fc.sample(complete, { seed: SEED, numRuns: 30 })) {
+    for (const model of await fc.sample(complete, { seed: SEED, numRuns: 30 })) {
       const project = await compiled(renderSourceProject(model));
       if (project) result.push({ model, project });
     }
@@ -1136,7 +1143,7 @@ const completeProjects = () =>
 
 describe("source write-back", () => {
   // The random property below need not draw every kind of edit; this checks each one.
-  test.each(EDITS.map(({ arbitrary }) => fc.sample(arbitrary, { seed: SEED, numRuns: 1 })[0]))(
+  test.each(EDIT_SAMPLES)(
     "a $kind edit plans and keeps unrelated bytes on a generated project",
     async (change) => {
       for (const { model, project } of await completeProjects())
@@ -1153,7 +1160,7 @@ describe("source write-back", () => {
       let planned = 0;
       let projects = 0;
       await fc.assert(
-        fc.asyncProperty(
+        fc.property(
           sourceProject.chain((model) => fc.tuple(fc.constant(model), editsFor(model))),
           async ([model, edits]) => {
             const inspected = await compiled(renderSourceProject(model));
@@ -1186,7 +1193,7 @@ describe("source write-back", () => {
     async () => {
       let initialized = 0;
       await fc.assert(
-        fc.asyncProperty(wikiProject, async (model) => {
+        fc.property(wikiProject, async (model) => {
           const inspected = await compiled(renderWikiProject(model));
           if (!inspected) return;
           const resources = inspected.compilation.resources;

@@ -10,7 +10,7 @@
  * Components are generated from the registry's schemas, so a new component is covered as soon
  * as it is registered. `fuzz.test.ts` checks that each one appears in valid documents.
  */
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { components, type AttributeDefinition, type ComponentDefinition } from "../registry.js";
 
 export const VARIABLES = { name: "Ada", user: { first: "Ada" }, flag: true } as const;

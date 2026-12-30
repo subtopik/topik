@@ -1,4 +1,4 @@
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { expect, test } from "vite-plus/test";
 import {
   compileTopikContent,
@@ -70,7 +70,7 @@ test.each([
   }
 });
 
-test("every closed leading block is frontmatter, and nothing else is", () => {
+test("every closed leading block is frontmatter, and nothing else is", async () => {
   const line = fc.oneof(
     fc.constantFrom("---", "--- ", "---\t", " ---", "----", "--", "---a", "---\u00A0", "", "a: b"),
     fc.string({ unit: fc.constantFrom("-", " ", "\t", "a", "\uFEFF"), maxLength: 5 }),
@@ -83,7 +83,7 @@ test("every closed leading block is frontmatter, and nothing else is", () => {
     )
     .map(([mark, first, rest]) => mark + first + rest.flat().join(""));
   let closed = 0;
-  fc.assert(
+  await fc.assert(
     fc.property(source, (text) => {
       const lines = text.replace(/^\uFEFF/u, "").split(/\r\n|\r|\n/u);
       const fence = (value: string) => /^---[ \t]*$/u.test(value);

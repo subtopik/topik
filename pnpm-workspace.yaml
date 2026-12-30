@@ -8,18 +8,18 @@ allowBuilds:
 catalog:
   "@changesets/cli": 3.2.0
   "@drizzle-team/brocli": ^0.12.1
-  "@storybook/addon-a11y": 11.1.0
-  "@storybook/addon-vitest": 11.1.0
+  "@storybook/addon-a11y": 11.1.2
+  "@storybook/addon-vitest": 11.1.2
   "@types/mdast": ^4.0.4
-  "@types/node": 22.20.7
+  "@types/node": 22.20.8
   "@types/unist": ^3.0.3
   "@vitest/browser-playwright": 5.1.2
   "@vitest/coverage-v8": 5.1.2
-  ajv: ^8.20.0
+  ajv: ^8.21.0
   ajv-formats: ^3.0.1
-  fast-check: 4.11.0
+  fast-check: 5.0.1
   github-slugger: ^2.0.0
-  json-schema-to-typescript: ^16.0.0
+  json-schema-to-typescript: ^17.0.2
   mdast-util-directive: ^3.2.1
   mdast-util-from-markdown: ^2.1.0
   mdast-util-frontmatter: ^2.0.1
@@ -39,7 +39,7 @@ catalog:
   micromark-util-decode-string: ^2.0.1
   micromark-util-types: ^2.0.3
   pele: 1.13.0
-  playwright: ^1.65.1
+  playwright: ^1.66.1
   remark-parse: ^11.0.0
   remark-stringify: ^11.0.0
   string-width: ^9.0.0
@@ -53,10 +53,6 @@ catalog:
 catalogMode: prefer
 
 overrides:
-  # Storybook's docgen plugin still requests glob 13; scope the security fix to that development tool.
-  # Remove when the plugin supports glob >=14.0.6
-  # (GHSA-3g3m-2fjr-6pw4, GHSA-g3hv-75wg-m249, GHSA-qxr8-q827-836c).
-  "@joshwooding/vite-plugin-react-docgen-typescript>glob": 14.0.6
   jsdom: 29.1.1
   vite@*: "catalog:"
   vitest@*: "catalog:"

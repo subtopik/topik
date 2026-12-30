@@ -12,10 +12,6 @@ export interface Asset {
   };
   spec: AssetSpec;
 }
-/**
- * This interface was referenced by `Asset`'s JSON-Schema
- * via the `definition` "AssetSpec".
- */
 export interface AssetSpec {
   uri: string;
   integrity?: string;

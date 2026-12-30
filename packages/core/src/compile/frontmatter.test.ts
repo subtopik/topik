@@ -1,5 +1,5 @@
 import { parseDocument } from "@topik/content";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { expect, test } from "vite-plus/test";
 import { markdownFrontmatter } from "./frontmatter";
 import { parseMarkdownFrontmatter } from "./shared";
@@ -48,7 +48,7 @@ test.each([
   expect(markdownFrontmatter(raw)).toBeUndefined();
 });
 
-test("a body that opens with a closed --- block reads as it does in its file", () => {
+test("a body that opens with a closed --- block reads as it does in its file", async () => {
   // A blank line first makes a leading `---` a rule and changes nothing else.
   const nodes = (content: string) => {
     const result = parseDocument(content);
@@ -59,7 +59,7 @@ test("a body that opens with a closed --- block reads as it does in its file", (
   };
   const line = fc.constantFrom("---", "--- ", "---\t", " ---", "----", "", "text", "- a", "> b");
   let rules = 0;
-  fc.assert(
+  await fc.assert(
     fc.property(
       fc.constantFrom("\n", "\r\n", "\r"),
       fc.constantFrom("", "title: A"),

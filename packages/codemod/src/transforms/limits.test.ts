@@ -57,4 +57,20 @@ describe("codemod parser admission", () => {
       warnings: [],
     });
   });
+
+  test.each([
+    ["name", "a".repeat(100_000) + "!"],
+    ["run of names", "a!".repeat(50_000)],
+    ["unclosed brace", `"${"a={".repeat(33_000)}"`],
+  ])("reads a long invalid attribute %s once", (_name, attributes) => {
+    const source = `<Note ${attributes}>\nText.\n</Note>\n`;
+    const start = performance.now();
+    expect(transformMintlify(source)).toEqual({
+      content: source,
+      changed: false,
+      warnings: [{ line: 1, column: 7, message: "Unsupported attributes on <Note>" }],
+    });
+    // Reading it again from each character took over 10 s.
+    expect(performance.now() - start).toBeLessThan(5_000);
+  });
 });

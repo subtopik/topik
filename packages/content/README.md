@@ -453,9 +453,9 @@ markup density.
 The `parserSteps` budget charges only syntax whose resolution can grow faster
 than its paragraph:
 
-- every possible closing emphasis or strikethrough delimiter, and every match of a
-  run of more than four `*` or `_`, costs the number of
-  parser events in its paragraph
+- every possible closing emphasis or strikethrough delimiter costs the number of
+  parser events in its paragraph, and so does every further match of a `*` or `_`
+  run: after the first, or after the second for a run of up to four markers
 - an unmatched code-span attempt costs the text it rescans
 - a label end costs the label text it rereads plus the events since the latest
   label

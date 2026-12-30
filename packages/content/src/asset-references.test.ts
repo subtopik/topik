@@ -1,6 +1,7 @@
 import { describe, expect, test, vi } from "vite-plus/test";
 import { extractTopikAssetOccurrences, validateTopikAssetReference } from "./asset-references";
 import { rewriteTopikAssetOccurrences } from "./rewrite";
+import { validateTopikContent } from "./validate";
 import { representativeDiagnosticFiles } from "./test-fixtures/diagnostic-files";
 
 describe("topik-asset-reference-v1 occurrence registry", () => {
@@ -649,6 +650,44 @@ describe("topik-asset-reference-v1 occurrence registry", () => {
       "é.png",
       "é.png",
     ]);
+  });
+
+  test("checks a definition once for all of its uses", () => {
+    const uses = (use: string, destination: string) =>
+      `${use.repeat(5_000)}\n\n[id]: ${"folder/".repeat(2_000)}${destination}\n`;
+    const start = performance.now();
+    expect(validateTopikContent(uses("![x][id] ", "a.png"))).toMatchObject({ ok: true });
+    expect(validateTopikContent(uses("[x][id] ", "a.png"))).toMatchObject({ ok: true });
+    // Checking the destination for each use took over 10 s.
+    expect(performance.now() - start).toBeLessThan(5_000);
+
+    const parse = vi.spyOn(globalThis, "URL");
+    try {
+      const checks = (count: number) => {
+        parse.mockClear();
+        const source = `${"[x][id] ".repeat(count)}\n\n[id]: https://example.com/a\n`;
+        expect(validateTopikContent(source)).toMatchObject({ ok: true });
+        return parse.mock.calls.length;
+      };
+      expect(checks(1)).toBeGreaterThan(0);
+      expect(checks(100)).toBe(checks(1));
+    } finally {
+      parse.mockRestore();
+    }
+
+    // Each use still has its own occurrence and its own diagnostic.
+    const invalid = "![a][id]\n\n![b][id]\n\n[id]: a//b.png\n";
+    expect(extractTopikAssetOccurrences(invalid)).toMatchObject([
+      { kind: "unsafe", semantics: { alt: "a" } },
+      { kind: "unsafe", semantics: { alt: "b" } },
+    ]);
+    expect(validateTopikContent(invalid)).toMatchObject({
+      ok: false,
+      diagnostics: [
+        { id: "TOPIK_ASSET_PATH_INVALID", lines: [1] },
+        { id: "TOPIK_ASSET_PATH_INVALID", lines: [3] },
+      ],
+    });
   });
 
   test("does not classify an unused invalid definition or confuse definitions with equal parsed URLs", () => {

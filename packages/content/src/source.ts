@@ -9,7 +9,12 @@ import {
   requiresAssetValidation,
   validateTopikAssetReference,
 } from "./asset-references.js";
-import { analyzeDocument, validateTopikHref, validateTopikNavigationHref } from "./links.js";
+import {
+  analyzeDocument,
+  validateTopikHref,
+  validateTopikNavigationHref,
+  type TopikContentLinkKind,
+} from "./links.js";
 import { sanitizeTopikContentDiagnostic, type TopikContentDiagnostic } from "./diagnostics.js";
 import { validateCustomAssetReferences } from "./custom-assets.js";
 import type { ContentDocument, TreeNode } from "./model.js";
@@ -188,12 +193,21 @@ export function prepareSource(
 
     const analysis = analyzeDocument(parsed.document, options.file, index);
     errors.push(...analysis.diagnostics);
+    // Many short references can share one long destination.
+    const hrefIssues = { card: new Map(), link: new Map() } as Record<
+      TopikContentLinkKind,
+      Map<string, ReturnType<typeof validateTopikHref>>
+    >;
     for (const link of analysis.links) {
-      const validate = link.kind === "card" ? validateTopikNavigationHref : validateTopikHref;
-      for (const issue of validate(link.href))
-        add(issue.id, link.kind, link.lines, undefined, link.column);
+      let issues = hrefIssues[link.kind].get(link.href);
+      if (issues === undefined) {
+        const validate = link.kind === "card" ? validateTopikNavigationHref : validateTopikHref;
+        issues = validate(link.href);
+        hrefIssues[link.kind].set(link.href, issues);
+      }
+      for (const issue of issues) add(issue.id, link.kind, link.lines, undefined, link.column);
     }
-    for (const { occurrence, node } of locateDocumentAssetOccurrences(
+    for (const { occurrence, node, validation: checked } of locateDocumentAssetOccurrences(
       parsed.document,
       source,
       {
@@ -202,8 +216,9 @@ export function prepareSource(
       index,
     )) {
       if (!requiresAssetValidation(occurrence)) continue;
-      const reference = occurrence.reference || occurrence.parsedReference;
-      const validation = validateTopikAssetReference(reference);
+      const validation = occurrence.reference
+        ? checked
+        : validateTopikAssetReference(occurrence.parsedReference);
       if (
         validation.valid &&
         occurrence.kind !== "unsafe" &&

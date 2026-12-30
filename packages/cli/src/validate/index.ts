@@ -73,20 +73,29 @@ function parseYaml(content: string): unknown[] {
   }
 }
 
+/** Replacing malformed bytes would validate content that differs from the file. */
+function decodeUtf8(bytes: Uint8Array): string {
+  try {
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    throw new PublicCliError("resource-encoding-invalid");
+  }
+}
+
 async function readResourceFile(path: string): Promise<unknown[]> {
-  const content = await readFile(path, "utf-8").catch(() => {
+  const bytes = await readFile(path).catch(() => {
     throw new PublicCliError("resource-read-failed");
   });
   const extension = extname(path).toLowerCase();
 
   switch (extension) {
     case ".json":
-      return [parseJson(content)];
+      return [parseJson(decodeUtf8(bytes))];
     case ".jsonl":
-      return parseJsonl(content);
+      return parseJsonl(decodeUtf8(bytes));
     case ".yaml":
     case ".yml":
-      return parseYaml(content);
+      return parseYaml(decodeUtf8(bytes));
     default:
       throw new PublicCliError("resource-format-unsupported");
   }
@@ -120,9 +129,26 @@ export interface LoadedResourceTree {
   skippedSymlinks: string[];
 }
 
-async function readDirectoryEntries(path: string): Promise<Dirent[]> {
-  return readdir(path, { withFileTypes: true }).catch(() => {
+interface DirectoryEntry {
+  /** The name, or a label with escaped bytes when the name is not UTF-8. */
+  name: string;
+  /** Whether `name` leads back to this entry. */
+  addressable: boolean;
+  type: Pick<Dirent<Buffer>, "isDirectory" | "isFile" | "isSymbolicLink">;
+}
+
+async function readDirectoryEntries(path: string): Promise<DirectoryEntry[]> {
+  const entries = await readdir(path, { withFileTypes: true, encoding: "buffer" }).catch(() => {
     throw new PublicCliError("resource-read-failed");
+  });
+  return entries.map((type) => {
+    const name = type.name.toString("utf-8");
+    if (Buffer.from(name).equals(type.name)) return { name, addressable: true, type };
+    // Show the bytes, and escape `<` too, so that two such names never share a label.
+    const label = type.name
+      .toString("latin1")
+      .replace(/[<\u0080-\u00ff]/g, (byte) => `<${byte.charCodeAt(0).toString(16).toUpperCase()}>`);
+    return { name: label, addressable: false, type };
   });
 }
 
@@ -130,8 +156,8 @@ async function readDirectoryEntries(path: string): Promise<Dirent[]> {
  * A `topik compile` output tree holds compilation descriptors (`materialization.json`,
  * `semantic.json`) beside its `resources/` envelopes; only the envelopes are resources.
  */
-function isCompilationOutputTree(entries: readonly Dirent[]): boolean {
-  const names = new Map(entries.map((entry) => [entry.name, entry]));
+function isCompilationOutputTree(entries: readonly DirectoryEntry[]): boolean {
+  const names = new Map(entries.map((entry) => [entry.name, entry.type]));
   return (
     names.get("materialization.json")?.isFile() === true &&
     names.get("semantic.json")?.isFile() === true &&
@@ -139,28 +165,39 @@ function isCompilationOutputTree(entries: readonly Dirent[]): boolean {
   );
 }
 
+interface CollectedEntries {
+  files: string[];
+  symlinks: string[];
+  /** Resource files and directories whose names are not UTF-8, so that no path reaches them. */
+  misnamed: string[];
+}
+
 /** Collect resource files and links below `root`, skipping `node_modules` and dot-directories. */
 async function collectResourceFiles(
   root: string,
   relativeDir: string,
-  entries: readonly Dirent[],
-  files: string[],
-  symlinks: string[],
+  entries: readonly DirectoryEntry[],
+  found: CollectedEntries,
 ): Promise<void> {
-  for (const entry of entries) {
-    const relativePath = relativeDir.length === 0 ? entry.name : `${relativeDir}/${entry.name}`;
-    const isResourceName = RESOURCE_EXTENSIONS.has(extname(entry.name).toLowerCase());
-    const isSkippedDirectoryName = entry.name === "node_modules" || entry.name.startsWith(".");
-    if (entry.isDirectory()) {
+  for (const { name, addressable, type } of entries) {
+    const relativePath = relativeDir.length === 0 ? name : `${relativeDir}/${name}`;
+    const isResourceName = RESOURCE_EXTENSIONS.has(extname(name).toLowerCase());
+    const isSkippedDirectoryName = name === "node_modules" || name.startsWith(".");
+    if (type.isDirectory()) {
       if (isSkippedDirectoryName) continue;
+      if (!addressable) {
+        found.misnamed.push(relativePath);
+        continue;
+      }
       const children = await readDirectoryEntries(join(root, relativePath));
-      await collectResourceFiles(root, relativePath, children, files, symlinks);
+      await collectResourceFiles(root, relativePath, children, found);
       continue;
     }
-    if (entry.isFile() && isResourceName) files.push(relativePath);
+    if (type.isFile() && isResourceName)
+      (addressable ? found.files : found.misnamed).push(relativePath);
     // Any other link may lead to a directory of resources; only following it would tell.
-    if (entry.isSymbolicLink() && (isResourceName || !isSkippedDirectoryName))
-      symlinks.push(relativePath);
+    if (type.isSymbolicLink() && (isResourceName || !isSkippedDirectoryName))
+      found.symlinks.push(relativePath);
   }
 }
 
@@ -183,14 +220,14 @@ export async function loadLocatedResources(path: string): Promise<LoadedResource
   }
 
   const rootEntries = await readDirectoryEntries(path);
-  const files: string[] = [];
-  const skippedSymlinks: string[] = [];
+  const found: CollectedEntries = { files: [], symlinks: [], misnamed: [] };
   if (isCompilationOutputTree(rootEntries)) {
     const resourceEntries = await readDirectoryEntries(join(path, "resources"));
-    await collectResourceFiles(path, "resources", resourceEntries, files, skippedSymlinks);
+    await collectResourceFiles(path, "resources", resourceEntries, found);
   } else {
-    await collectResourceFiles(path, "", rootEntries, files, skippedSymlinks);
+    await collectResourceFiles(path, "", rootEntries, found);
   }
+  const { files, symlinks: skippedSymlinks, misnamed } = found;
   files.sort(compareBytes);
   skippedSymlinks.sort(compareBytes);
 
@@ -207,7 +244,10 @@ export async function loadLocatedResources(path: string): Promise<LoadedResource
   await Promise.all(Array.from({ length: FILE_READ_CONCURRENCY }, readPending));
   return {
     resources: results.flatMap((result) => ("resources" in result ? result.resources : [])),
-    unreadable: results.flatMap((result) => ("unreadable" in result ? [result.unreadable] : [])),
+    unreadable: [
+      ...results.flatMap((result) => ("unreadable" in result ? [result.unreadable] : [])),
+      ...misnamed.map((file) => ({ file, error: new PublicCliError("resource-name-invalid") })),
+    ].sort((left, right) => compareBytes(left.file, right.file)),
     skippedSymlinks,
   };
 }

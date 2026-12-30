@@ -248,6 +248,58 @@ describe("validate command", () => {
     },
   );
 
+  test.each([
+    ["wiki.json", JSON.stringify(wiki)],
+    ["wiki.jsonl", `${JSON.stringify(wiki)}\n`],
+    ["wiki.yaml", "apiVersion: v1\ntype: Wiki\nname: docs\nspec: { title: Docs }\n"],
+  ])("rejects malformed UTF-8 in %s", async (name, content) => {
+    const filePath = join(dir, name);
+    const [before, after] = content.split("Docs");
+    await writeFile(
+      filePath,
+      Buffer.concat([Buffer.from(before), Buffer.from([0xff]), Buffer.from(after)]),
+    );
+    await expect((validate as ValidateCommand).handler?.({ path: filePath })).rejects.toMatchObject(
+      { id: "resource-encoding-invalid" },
+    );
+  });
+
+  test("reports an unsupported binary file by its format", async () => {
+    const filePath = join(dir, "image.png");
+    await writeFile(filePath, Buffer.from([0x89, 0x50, 0xff]));
+    await expect((validate as ValidateCommand).handler?.({ path: filePath })).rejects.toMatchObject(
+      { id: "resource-format-unsupported" },
+    );
+  });
+
+  // Only Linux file systems store names that are not UTF-8.
+  test.runIf(process.platform === "linux")(
+    "reports names that are not UTF-8 instead of reading another file twice",
+    async () => {
+      const raw = (name: string) =>
+        Buffer.concat([Buffer.from(`${dir}/`), Buffer.from([0xff]), Buffer.from(name)]);
+      await writeFile(join(dir, "\uFFFD.json"), JSON.stringify(wiki));
+      await writeFile(raw(".json"), "{");
+      await writeFile(raw(".txt"), "ignored");
+      await writeFile(raw("<FE>.json"), "{");
+      await mkdir(raw("directory"));
+      const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+      await expect(
+        (validate as ValidateCommand).handler?.({ path: dir, json: true }),
+      ).rejects.toMatchObject({ id: "resource-validation-failed" });
+      const report = JSON.parse(String(log.mock.calls[0][0])) as {
+        resources: number;
+        diagnostics: { id: string; file: string }[];
+      };
+      expect(report.resources).toBe(1);
+      expect(report.diagnostics.map(({ id, file }) => [id, file])).toEqual([
+        ["resource-name-invalid", "<FF>.json"],
+        ["resource-name-invalid", "<FF><3C>FE>.json"],
+        ["resource-name-invalid", "<FF>directory"],
+      ]);
+    },
+  );
+
   test("accepts JSONL resources produced by compile", async () => {
     const filePath = join(dir, "wiki.jsonl");
     await writeFile(

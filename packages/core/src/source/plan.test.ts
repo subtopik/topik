@@ -1375,3 +1375,127 @@ test("a new Wiki in an update plan reports that source initialization is require
     diagnostics: [{ code: "source-creation-required", resource: "Wiki/other" }],
   });
 });
+
+test.each(["file(1).bin", "it's!.bin", "a (b) c.bin"])(
+  "editing a page keeps its download named %s",
+  async (filename) => {
+    const escaped = filename.replace(
+      /[^a-z0-9.]/g,
+      (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`,
+    );
+    const project = await readSourceProject({
+      tree: [
+        file(".topik.yaml", MANIFEST),
+        file("blog/custom.yaml", "id: blog\ntitle: Blog\n"),
+        file("blog/post.md", `# Post\n\n[File](${escaped})\n`),
+        file(`blog/${filename}`, "bytes\n"),
+      ],
+    });
+    const desired = structuredClone(project.compilation.resources);
+    const guide = desired.find((resource): resource is Guide => resource.type === "Guide")!;
+    guide.spec.content.value += "\nEdited.\n";
+    const result = await planSourceUpdates({
+      project,
+      expectedTreeDigest: project.treeDigest,
+      packageCohort: cohort,
+      desiredResources: desired,
+      operations: [{ kind: "update", resource: `Guide/${guide.name}` }],
+      authority: authority(project),
+    });
+    expect(result.ok, JSON.stringify(result)).toBe(true);
+    if (!result.ok) return;
+    expect(decodeSource(result.plan.changes[0].candidate!.bytes)).toContain(`[File](${escaped})`);
+  },
+);
+
+test.each([
+  ["Text\n", "title: Post\n"],
+  ["---\ncustom: kept\n---\nText\n", "title: Post\n"],
+  // The heading still gives the title, so nothing else is written.
+  ["# Post\n", undefined],
+])("changing a slug keeps the title derived from it: %j", async (source, title) => {
+  const project = await readSourceProject({
+    tree: [
+      file(".topik.yaml", MANIFEST),
+      file("blog/custom.yaml", "id: blog\ntitle: Blog\n"),
+      file("blog/post.md", source),
+    ],
+  });
+  const desired = structuredClone(project.compilation.resources);
+  const guide = desired.find((resource): resource is Guide => resource.type === "Guide")!;
+  expect(guide.spec.title).toBe("Post");
+  guide.spec.slug = "new";
+  const result = await planSourceUpdates({
+    project,
+    expectedTreeDigest: project.treeDigest,
+    packageCohort: cohort,
+    desiredResources: desired,
+    operations: [{ kind: "update", resource: `Guide/${guide.name}` }],
+    authority: authority(project),
+  });
+  expect(result.ok, JSON.stringify(result)).toBe(true);
+  if (!result.ok) return;
+  const written = decodeSource(result.plan.changes[0].candidate!.bytes);
+  if (title) expect(written).toContain(title);
+  else expect(written).not.toContain("title:");
+});
+
+test("moving a Wiki page keeps the title derived from its path", async () => {
+  const project = await readSourceProject({
+    tree: [
+      file(
+        ".topik.yaml",
+        "version: 1\nnamespace: example/wiki\nsources: [{kind: wiki, config: docs/wiki.yaml}]\n",
+      ),
+      file("docs/wiki.yaml", "id: docs\ntitle: Docs\nnavigation:\n  - guides/post\n"),
+      file("docs/guides/post.md", "---\nid: post\n---\nText\n"),
+    ],
+  });
+  const result = await planSourceUpdates({
+    project,
+    expectedTreeDigest: project.treeDigest,
+    packageCohort: cohort,
+    desiredResources: project.compilation.resources,
+    operations: [{ kind: "move", resource: "WikiPage/post", path: "docs/guides/next.md" }],
+    authority: { ...authority(project), create: ["docs/guides/next.md"] },
+  });
+  expect(result.ok, JSON.stringify(result)).toBe(true);
+  if (!result.ok) return;
+  expect(
+    decodeSource(
+      result.plan.candidate.tree.find((entry) => entry.path === "docs/guides/next.md")!.bytes,
+    ),
+  ).toContain("title: Guides Post\n");
+});
+
+test.each([
+  ["---\nnull\n---\n# Post\n", "content"],
+  ["---\n{title: Original, custom}\n---\n# Post\n", "content"],
+  ["\uFEFF---\ntitle: Original\n---\nText\n", "description"],
+  // The body looks like a second frontmatter block, but its heading gives the title.
+  ["---\nid: blog-post\n---\n---\n\n# Original\n\n---\n", "description"],
+] as const)("an edit leaves the title of %j as it is", async (source, field) => {
+  const project = await readSourceProject({
+    tree: [
+      file(".topik.yaml", MANIFEST),
+      file("blog/custom.yaml", "id: blog\ntitle: Blog\n"),
+      file("blog/post.md", source),
+    ],
+  });
+  const desired = structuredClone(project.compilation.resources);
+  const guide = desired.find((resource): resource is Guide => resource.type === "Guide")!;
+  if (field === "content") guide.spec.content.value += "\nEdited.\n";
+  else guide.spec.description = "Edited";
+  const result = await planSourceUpdates({
+    project,
+    expectedTreeDigest: project.treeDigest,
+    packageCohort: cohort,
+    desiredResources: desired,
+    operations: [{ kind: "update", resource: `Guide/${guide.name}` }],
+    authority: authority(project),
+  });
+  expect(result.ok, JSON.stringify(result)).toBe(true);
+  if (!result.ok) return;
+  const written = decodeSource(result.plan.changes[0].candidate!.bytes);
+  expect(written.match(/title:.*/g)).toEqual(source.match(/title:.*/g));
+});

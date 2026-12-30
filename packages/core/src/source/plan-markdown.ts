@@ -8,7 +8,7 @@ import type { Person } from "@topik/schema/person/v1";
 import type { Resource } from "../resource";
 import { serializeTopikJson } from "../assets/json";
 import { validateTopikPathSet } from "../assets/path";
-import { extractMarkdownTitle } from "../compile/shared";
+import { extractMarkdownTitle, parseMarkdownFrontmatter } from "../compile/shared";
 import { failSourcePlan as block } from "./diagnostics";
 import { collectMetadataEdits } from "./metadata";
 import { markdownFrontmatter } from "../compile/frontmatter";
@@ -153,6 +153,13 @@ export function allocateDocumentPath(
   );
 }
 
+/** Local Asset references escape every byte outside the unreserved set, unlike page links. */
+const encodeAssetPathComponent = (component: string): string =>
+  encodeURIComponent(component).replace(
+    /[!'()*]/g,
+    (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+
 export function authoredBody(
   resource: WritableDocument,
   path: string,
@@ -178,7 +185,7 @@ export function authoredBody(
       return posix
         .relative(posix.dirname(path), assetPath)
         .split("/")
-        .map(encodeURIComponent)
+        .map(encodeAssetPathComponent)
         .join("/");
     },
     { allowCompiledAssetReferences: true, includeGenericLinkCandidates: true },
@@ -219,6 +226,21 @@ function sameFrontmatterValue(left: string, right: string): boolean {
   return isDeepStrictEqual(a, b);
 }
 
+/** The title that compilation derives when the frontmatter has none; undefined when it has one. */
+function implicitTitle(
+  base: SourceTreeFile | undefined,
+  changedBody: string | undefined,
+  fallback: string,
+): string | undefined {
+  const { frontmatter, content } = parseMarkdownFrontmatter(
+    // Compilation decodes away one byte order mark.
+    base ? decodeSource(base.bytes).replace(/^\uFEFF/u, "") : "",
+    base?.path ?? "",
+  );
+  if (typeof frontmatter.title === "string") return undefined;
+  return extractMarkdownTitle(changedBody ?? content, fallback);
+}
+
 export function writeMarkdown(
   base: SourceTreeFile | undefined,
   prior: WritableDocument | undefined,
@@ -229,6 +251,8 @@ export function writeMarkdown(
   sourceContent?: string,
   referenceRepair = false,
   collectionHasTags = false,
+  /** What compilation derives the title from when the source has no title and no heading. */
+  titleFallback?: string,
 ): Uint8Array {
   const sections = base ? sourceMarkdownSections(base.bytes) : undefined;
   const oldContent = prior
@@ -261,9 +285,9 @@ export function writeMarkdown(
   if (
     !prior ||
     prior.spec.title !== desired.spec.title ||
-    (bodyChanged &&
-      !sections?.frontmatter?.match(/^title:/m) &&
-      extractMarkdownTitle(body, desired.name) !== desired.spec.title)
+    (titleFallback !== undefined &&
+      (implicitTitle(base, bodyChanged ? body : undefined, titleFallback) ?? desired.spec.title) !==
+        desired.spec.title)
   )
     updates.title = desired.spec.title;
   if (!prior || prior.spec.description !== desired.spec.description)

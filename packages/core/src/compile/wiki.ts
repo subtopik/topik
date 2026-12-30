@@ -405,6 +405,7 @@ function normalizePagePath(pagePath: string): string {
   return pagePath.replace(/^\//, "").replace(/\.(?:mdx?|markdown)$/i, "");
 }
 
-function pagePathToTitleFallback(pagePath: string): string {
+/** @internal The title source of a page without a title or heading. */
+export function pagePathToTitleFallback(pagePath: string): string {
   return normalizePagePath(pagePath).replaceAll("/", "-");
 }

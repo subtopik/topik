@@ -14,6 +14,12 @@ import {
   gfmTaskListItemToMarkdown,
 } from "mdast-util-gfm-task-list-item";
 import type { Handle, Options } from "mdast-util-to-markdown";
+import type {
+  CompileContext,
+  Extension as FromMarkdownExtension,
+  Token,
+} from "mdast-util-from-markdown";
+import type { Construct, Extension } from "micromark-util-types";
 import type { Association } from "mdast";
 import { referenceSourceLabel } from "./document-index.js";
 
@@ -61,16 +67,59 @@ function footnoteToMarkdown(): Options {
 // Compose the supported GFM features explicitly. The umbrella also installs an
 // autolink tokenizer AND an mdast text transform; Topik omits both so bare URLs
 // and email addresses stay text. CommonMark's explicit <...> links remain enabled.
-export function gfmSyntax() {
-  return [gfmFootnote(), gfmStrikethrough(), gfmTable(), gfmTaskListItem()];
+export function gfmSyntax(misplacedChecks: ReadonlySet<number> = new Set()) {
+  return [gfmFootnote(), gfmStrikethrough(), gfmTable(), taskListItemSyntax(misplacedChecks)];
 }
 
-export function gfmFromMarkdown() {
+/**
+ * The stock tokenizer also takes a checkbox from a paragraph after an empty list item, outside
+ * the item (`-\n[x] a`). Only the first paragraph of an item, after any definitions, can hold
+ * one, which is known when the tree is built. Such an offset is added to `misplaced`; parsing
+ * again with it leaves the brackets to other Markdown, such as a reference.
+ */
+function taskListItemFromMarkdown(misplaced: Set<number>): FromMarkdownExtension {
+  const stock = gfmTaskListItemFromMarkdown();
+  const check = (name: "taskListCheckValueChecked" | "taskListCheckValueUnchecked") =>
+    function (this: CompileContext, token: Token) {
+      const item = this.stack.at(-2);
+      if (
+        item?.type === "listItem" &&
+        item.children.find((child) => child.type !== "definition") === this.stack.at(-1)
+      )
+        stock.exit![name]!.call(this, token);
+      // The value follows the opening bracket.
+      else misplaced.add(token.start.offset - 1);
+    };
+  return {
+    exit: {
+      ...stock.exit,
+      taskListCheckValueChecked: check("taskListCheckValueChecked"),
+      taskListCheckValueUnchecked: check("taskListCheckValueUnchecked"),
+    },
+  };
+}
+
+function taskListItemSyntax(misplaced: ReadonlySet<number>): Extension {
+  const stock = gfmTaskListItem().text![91] as Construct;
+  return {
+    text: {
+      91: {
+        ...stock,
+        tokenize(effects, ok, nok) {
+          const start = stock.tokenize.call(this, effects, ok, nok);
+          return (code) => (misplaced.has(this.now().offset) ? nok(code) : start(code));
+        },
+      },
+    },
+  };
+}
+
+export function gfmFromMarkdown(misplacedChecks = new Set<number>()) {
   return [
     gfmFootnoteFromMarkdown(),
     gfmStrikethroughFromMarkdown(),
     gfmTableFromMarkdown(),
-    gfmTaskListItemFromMarkdown(),
+    taskListItemFromMarkdown(misplacedChecks),
   ];
 }
 

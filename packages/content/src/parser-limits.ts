@@ -189,8 +189,6 @@ interface TextState {
 
 const whitespace = (code: Code) =>
   code === null || code < 0 || /\s/.test(String.fromCharCode(code));
-const alphanumeric = (code: number) =>
-  (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
 
 /** micromark's classes around a delimiter run: whitespace, punctuation and others. */
 const classify = (code: Code) =>
@@ -594,9 +592,8 @@ export function parserLimitSyntax(source: string): Extension {
           // Intraword underscores can neither open nor close emphasis.
           const intraword =
             code === 95 &&
-            previous !== null &&
-            alphanumeric(previous) &&
-            alphanumeric(source.charCodeAt(after));
+            classify(previous) === "text" &&
+            classify(after < source.length ? source.charCodeAt(after) : null) === "text";
           if (close && !intraword) {
             state.closers++;
           }

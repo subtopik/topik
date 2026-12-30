@@ -73,7 +73,9 @@ depending on order. Give such a heading an explicit ID and link to that instead.
 Accordions are link targets too, and share the heading IDs. Write `id` to set
 an accordion's anchor; without it, Topik generates one from the `title`, in
 document order with the headings, so `## FAQ` followed by an accordion titled
-"FAQ" gives `faq` and `faq-1`:
+"FAQ" gives `faq` and `faq-1`. Accordions in [footnotes](#footnotes) come last,
+wherever the notes are written, in the order the document first references them,
+counting every conditional branch:
 
 ```markdown
 {% accordion title="How are answers graded?" id="grading" %}

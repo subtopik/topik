@@ -6,13 +6,7 @@ import { plainText } from "./traversal.js";
 import { indexDocument, isReference, type DocumentIndex } from "./document-index.js";
 type ValidationError = { id: string; level: "error"; message: string };
 import { hasUnsafeUrlCharacters, isTopikGeneratedAssetName } from "./asset-reference-policy.js";
-import {
-  anchorIds,
-  explicitId,
-  isAnchorNode,
-  type TopikAnchor,
-  type TopikHeading,
-} from "./headings";
+import { anchorIds, explicitId, type TopikAnchor, type TopikHeading } from "./headings";
 import { parseTopikContent } from "./content";
 import { parseTopikResourceReference } from "./resource-references.js";
 import {
@@ -20,6 +14,7 @@ import {
   topikLinkDiagnosticMessage,
   type TopikContentDiagnostic,
 } from "./diagnostics";
+import { anchorNodesInOrder } from "./footnotes.js";
 import { hasControlCharacters } from "./text-controls.js";
 
 const ALLOWED_SCHEMES = new Set(["asset", "http", "https", "mailto", "tel"]);
@@ -80,9 +75,7 @@ export function analyzeDocument(
   file?: string,
   index: DocumentIndex = indexDocument(ast),
 ): AnalyzeTopikContentResult {
-  const anchorNodes = index.entries
-    .filter(({ node }) => isAnchorNode(node))
-    .map(({ node }) => node);
+  const anchorNodes = anchorNodesInOrder(ast);
   const explicitIdNodes = new Map<string, TreeNode[]>();
 
   for (const node of anchorNodes) {
@@ -196,8 +189,9 @@ export function validateTopikHref(value: unknown): ValidationError[] {
     if ((scheme === "http" || scheme === "https") && !parsed.hostname) {
       return [linkError("link-url-invalid")];
     }
-    if ((scheme === "mailto" || scheme === "tel") && !parsed.pathname) {
-      return [linkError("link-url-invalid")];
+    if (scheme === "mailto" || scheme === "tel") {
+      if (!parsed.pathname) return [linkError("link-url-invalid")];
+      if (hasUnsafeUrlCharacters(value)) return [linkError("link-url-invisible")];
     }
     if (parsed.hash) decodeURIComponent(parsed.hash.slice(1));
   } catch {

@@ -174,6 +174,18 @@ export function canonicalizeFootnotes<T extends ContentDocument>(document: T): T
   } as T;
 }
 
+/**
+ * Headings and accordions in the order that generated IDs are numbered: that of the canonical
+ * document, so that moving a footnote definition never changes what a link leads to.
+ */
+export function anchorNodesInOrder(document: ContentDocument): TreeNode[] {
+  const nodes: TreeNode[] = [];
+  visit(canonicalizeFootnotes(document) as TreeNode, (node) => {
+    if (isAnchorNode(node)) nodes.push(node);
+  });
+  return nodes;
+}
+
 export interface FootnoteNumbering {
   /** Number of each label, in order of first reference. */
   numbers: Map<string, number>;

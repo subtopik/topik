@@ -610,3 +610,67 @@ describe("Wiki navigation depth", () => {
       ]);
   });
 });
+
+describe("Wiki navigation errors", () => {
+  const wiki = (navigation: unknown, title: unknown = "D") => ({
+    apiVersion: "v1",
+    type: "Wiki",
+    name: "docs",
+    spec: { title, navigation },
+  });
+  const paths = (value: unknown) => [
+    ...new Set(validateResources([value]).errors.map(({ path }) => path)),
+  ];
+  const link = { type: "link", title: "L", href: "https://example.com" };
+  const group = (...children: unknown[]) => ({ type: "group", title: "G", children });
+  const dropdown = (...children: unknown[]) => ({ type: "dropdown", title: "D", children });
+  const tab = (...children: unknown[]) => ({ type: "tab", title: "T", children });
+
+  test("reports every invalid entry at its path", () => {
+    const bad = { type: "link", title: "" };
+    expect(validateResources([wiki([tab(dropdown(group(link)), dropdown())])]).valid).toBe(true);
+    expect(paths(wiki([link, bad, group(link, group(bad))], ""))).toEqual(
+      expect.arrayContaining([
+        "/spec/title",
+        "/spec/navigation/1",
+        "/spec/navigation/1/title",
+        "/spec/navigation/2/children/1/children/0",
+      ]),
+    );
+    expect(paths(wiki([tab(dropdown(bad)), tab(bad)]))).toEqual(
+      expect.arrayContaining([
+        "/spec/navigation/0/children/0/children/0",
+        "/spec/navigation/1/children/0",
+      ]),
+    );
+    // An entry without a known type does not decide what the list is.
+    const unknown = paths(wiki([null, {}, tab(), tab(dropdown(bad))]));
+    expect(unknown.filter((path) => path.startsWith("/spec/navigation/2"))).toEqual([]);
+    expect(unknown).toContain("/spec/navigation/3/children/0/children/0/title");
+    // Entries of another kind of list, and values that are no entries.
+    expect(paths(wiki([tab(), link]))).toContain("/spec/navigation/1");
+    expect(paths(wiki([link, tab()]))).toContain("/spec/navigation/1");
+    expect(paths(wiki([group(tab())]))).toContain("/spec/navigation/0/children/0");
+    const others = paths(wiki([null, "x", [], { ...link, children: [bad] }]));
+    expect(others).toEqual(
+      expect.arrayContaining([0, 1, 2, 3].map((index) => `/spec/navigation/${index}`)),
+    );
+    expect(others.filter((path) => path.includes("/children"))).toEqual([]);
+    expect(paths(wiki([group("x"), { ...group(), children: "x" }]))).toEqual(
+      expect.arrayContaining(["/spec/navigation/0/children/0", "/spec/navigation/1/children"]),
+    );
+    expect(paths(wiki("x"))).toEqual(["/spec/navigation"]);
+  });
+
+  test("validates long navigation in linear time", () => {
+    const start = performance.now();
+    expect(validateResources([wiki(Array(16_000).fill(link))]).valid).toBe(true);
+    expect(validateResources([wiki(Array(16_000).fill(group({ type: "link" })))]).valid).toBe(
+      false,
+    );
+    const misplaced = [{ ...link, children: Array(16_000).fill({ type: "link" }) }];
+    expect(validateResources([wiki(misplaced)]).valid).toBe(false);
+    // Copying the errors of all earlier entries for each entry took over 20 s.
+    expect(performance.now() - start).toBeLessThan(5_000);
+  });
+});

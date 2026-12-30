@@ -1,4 +1,4 @@
-import Ajv2020 from "ajv/dist/2020.js";
+import Ajv2020, { type ErrorObject } from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 import courseV1Schema from "@topik/schema/course/v1.json" with { type: "json" };
 import courseModuleV1Schema from "@topik/schema/course-module/v1.json" with { type: "json" };
@@ -31,6 +31,23 @@ const validators = new Map<string, ReturnType<typeof ajv.compile>>([
   ["Wiki/v1", ajv.compile(wikiV1Schema)],
   ["WikiPage/v1", ajv.compile(wikiPageV1Schema)],
 ]);
+
+/** Stops at the first violation, so its time grows with the input and not with its square. */
+const firstError = new Ajv2020({ strict: true, discriminator: true, ownProperties: true });
+addFormats(firstError);
+const isWiki = firstError.compile(wikiV1Schema);
+
+/** Entry types a navigation list can hold together; the first has a `children` list. */
+const navigationLists = {
+  tab: { entry: navigationEntry("tabNode"), types: ["tab"] },
+  dropdown: { entry: navigationEntry("dropdownNode"), types: ["dropdown"] },
+  sidebar: { entry: navigationEntry("sidebarNode"), types: ["group", "page", "link"] },
+};
+type NavigationListKind = keyof typeof navigationLists;
+
+function navigationEntry(definition: string) {
+  return ajv.compile({ $ref: `${wikiV1Schema.$id}#/$defs/${definition}` });
+}
 
 export interface ValidationError {
   id?:
@@ -163,19 +180,73 @@ export function validateResources(resources: readonly unknown[]): ValidationResu
       continue;
     }
 
-    if (!validate(resource)) {
-      for (const err of validate.errors ?? []) {
-        errors.push({
-          id: "resource-invalid",
-          resource: getResourceLabel(resource),
-          path: err.instancePath || "/",
-          message: err.message ?? "Unknown error",
-        });
-      }
+    const violations =
+      resource.type === "Wiki"
+        ? wikiViolations(resource)
+        : validate(resource)
+          ? []
+          : (validate.errors ?? []);
+    for (const violation of violations) {
+      errors.push({
+        id: "resource-invalid",
+        resource: getResourceLabel(resource),
+        path: violation.instancePath || "/",
+        message: violation.message ?? "Unknown error",
+      });
     }
   }
 
   return { valid: errors.length === 0, errors };
+}
+
+type SchemaViolation = Pick<ErrorObject, "instancePath" | "message">;
+
+/**
+ * Every schema violation of a Wiki whose navigation depth is checked. Ajv copies all earlier
+ * errors for each entry that does not match, also for list kinds the navigation is not, so each
+ * entry is validated on its own, as the kind of list the first entry with a known type starts.
+ */
+function wikiViolations(wiki: Record<string, unknown>): readonly SchemaViolation[] {
+  if (isWiki(wiki)) return [];
+  const first = isWiki.errors ?? [];
+  const validate = validators.get("Wiki/v1")!;
+  const spec = ownRecord(wiki, "spec");
+  const navigation = spec && ownValue(spec, "navigation");
+  if (!Array.isArray(navigation)) {
+    const violations = validate(wiki) ? first : (validate.errors ?? first);
+    // An `if` error only says which branch the errors before it are from.
+    return violations.filter(({ keyword }) => keyword !== "if");
+  }
+
+  const violations: SchemaViolation[] = validate({ ...wiki, spec: { ...spec, navigation: [] } })
+    ? []
+    : [...(validate.errors ?? [])];
+  const visit = (nodes: readonly unknown[], path: string, kinds: readonly NavigationListKind[]) => {
+    let kind: NavigationListKind = "sidebar";
+    for (const node of nodes) {
+      const type = isRecord(node) ? ownValue(node, "type") : undefined;
+      const known = kinds.find((candidate) =>
+        navigationLists[candidate].types.some((name) => name === type),
+      );
+      if (known === undefined) continue;
+      kind = known;
+      break;
+    }
+    const { entry, types } = navigationLists[kind];
+    for (const [index, node] of nodes.entries()) {
+      const at = `${path}/${index}`;
+      const record = isRecord(node) && !Array.isArray(node) ? node : undefined;
+      const children = record && ownValue(record, "children");
+      const nested = Array.isArray(children);
+      if (!entry(nested ? { ...record, children: [] } : node))
+        for (const { instancePath, message } of entry.errors ?? [])
+          violations.push({ instancePath: at + instancePath, message });
+      if (nested && ownValue(record!, "type") === types[0])
+        visit(children, `${at}/children`, kind === "tab" ? ["dropdown", "sidebar"] : ["sidebar"]);
+    }
+  };
+  visit(navigation, "/spec/navigation", ["tab", "dropdown", "sidebar"]);
+  return violations.length > 0 ? violations : first;
 }
 
 function ownValue(record: Record<string, unknown>, key: string): unknown {

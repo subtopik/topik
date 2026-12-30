@@ -5,7 +5,7 @@
  * times the runs (or TOPIK_FUZZ_RUNS) and a wall-clock check of the parser budget. fast-check
  * reports a failure's seed and path and shrinks it; add the shrunk input to a regular test.
  */
-import fc from "fast-check";
+import * as fc from "fast-check";
 import { describe, expect, test } from "vite-plus/test";
 import {
   compileTopikContent,
@@ -108,8 +108,8 @@ describe("known gaps", () => {
 describe("round trips", () => {
   test(
     "compilable documents format idempotently to the same content",
-    () => {
-      fc.assert(
+    async () => {
+      await fc.assert(
         fc.property(source, (text) => {
           if (!compileTopikContent(text, { config }).ok) return;
           const formatted = formatTopikContent(text, { config });
@@ -128,8 +128,8 @@ describe("round trips", () => {
 
   test(
     "an unclosed leading --- reads as any other thematic break",
-    () => {
-      fc.assert(
+    async () => {
+      await fc.assert(
         fc.property(source, (text) => {
           // A later fence closes the block and makes it frontmatter.
           if (/^---[ \t]*$/mu.test(text)) return;
@@ -150,8 +150,8 @@ describe("round trips", () => {
 
   test(
     "valid documents are formattable without configuration",
-    () => {
-      fc.assert(
+    async () => {
+      await fc.assert(
         fc.property(source, (text) => {
           if (!validateTopikContent(text).ok) return;
           const formatted = formatTopikContent(text);
@@ -164,10 +164,10 @@ describe("round trips", () => {
     timeout(60_000),
   );
 
-  test("the generator covers every registered component in valid documents", () => {
+  test("the generator covers every registered component in valid documents", async () => {
     const seen = new Set<string>();
     let valid = 0;
-    const samples = fc.sample(source, { seed: SEED, numRuns: 300 });
+    const samples = await fc.sample(source, { seed: SEED, numRuns: 300 });
     for (const text of samples) {
       const parsed = parseDocument(text);
       if (!parsed.ok || !compileTopikContent(text, { config }).ok) continue;
@@ -250,8 +250,8 @@ describe("parser budget", () => {
 
   test(
     "repeated units cost at most the budget, accepted or refused",
-    () => {
-      fc.assert(
+    async () => {
+      await fc.assert(
         fc.property(budgetUnit, (unit) => {
           const text = unit.repeat(Math.ceil(AMPLIFIED_BYTES / unit.length));
           const { copied } = copiedElements(text);

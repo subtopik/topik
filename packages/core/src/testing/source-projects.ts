@@ -10,7 +10,7 @@
  * paths, so moves and deletions exercise reference repair.
  */
 import { posix } from "node:path";
-import fc from "fast-check";
+import * as fc from "fast-check";
 import {
   document as topikDocument,
   render as renderTopik,

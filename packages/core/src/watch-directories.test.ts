@@ -92,3 +92,36 @@ test("publishes located diagnostics with their resource, and warnings of a ready
     ],
   });
 });
+
+test.each([
+  ["first", ["a", "b"]],
+  ["last", ["b", "a"]],
+])("a link warning names the page with the broken link, declared %s", async (_position, order) => {
+  dir = await mkdtemp(join(tmpdir(), "topik-watch-shared-"));
+  await writeFile(
+    join(dir, ".topik.yaml"),
+    JSON.stringify({
+      version: 1,
+      namespace: "shared-markdown",
+      sources: order.map((id) => ({ kind: "wiki", config: `${id}.yaml` })),
+    }),
+  );
+  await mkdir(join(dir, "docs"));
+  await writeFile(join(dir, "a.yaml"), "id: a\ntitle: A\nnavigation: [home, docs/index]\n");
+  await writeFile(join(dir, "b.yaml"), "id: b\ntitle: B\nnavigation: [home, docs/readme]\n");
+  await writeFile(join(dir, "home.md"), "# Home\n\n[Go](./docs/#setup)\n");
+  await writeFile(join(dir, "docs/index.md"), "# Docs\n");
+  await writeFile(join(dir, "docs/readme.md"), "# Docs\n\n## Setup\n");
+  watcher = await watch({ dir, validation: { links: "warning" } });
+  expect(watcher.state).toMatchObject({
+    status: "ready",
+    diagnostics: [
+      {
+        id: "link-fragment-not-found",
+        location: { path: "home.md", line: 3 },
+        resource: { type: "WikiPage", name: expect.stringMatching(/^a-[0-9a-f]+$/) },
+      },
+    ],
+  });
+  expect(watcher.state.diagnostics).toHaveLength(1);
+});

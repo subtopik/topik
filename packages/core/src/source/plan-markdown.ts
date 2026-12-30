@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { posix } from "node:path";
 import { formatTopikContent, rewriteTopikAssetOccurrences } from "@topik/content";
 import type { Guide } from "@topik/schema/guide/v1";
@@ -15,6 +16,7 @@ import { sourceMarkdownSections, type SourceProject, type SourceTreeFile } from 
 import {
   decodeSource,
   encodeSource,
+  inspectFrontmatterSyntax,
   patchFrontmatterFields,
   sourceHash,
   yamlBlock,
@@ -210,6 +212,13 @@ function lineEnding(text: string): string {
   return text.includes("\r") && !text.includes("\n") ? "\r" : "\n";
 }
 
+function sameFrontmatterValue(left: string, right: string): boolean {
+  if (left === right) return true;
+  const [a, b] = [left, right].map((text) => inspectFrontmatterSyntax(text).value);
+  // Fields that Topik does not know can hold values that its canonical JSON has no form for.
+  return isDeepStrictEqual(a, b);
+}
+
 export function writeMarkdown(
   base: SourceTreeFile | undefined,
   prior: WritableDocument | undefined,
@@ -307,8 +316,12 @@ export function writeMarkdown(
     // Nonempty frontmatter text excludes the line break before its closing fence.
     // An appended or removed final entry must not leave a blank line before it.
     let frontmatter = patched.bytes;
-    if (sections.frontmatter && !/[\r\n]$/.test(sections.frontmatter))
-      frontmatter = encodeSource(decodeSource(frontmatter).replace(/(?:\r\n|\r|\n)$/, ""));
+    if (sections.frontmatter && !/[\r\n]$/.test(sections.frontmatter)) {
+      const text = decodeSource(frontmatter);
+      const trimmed = text.replace(/(?:\r\n|\r|\n)$/, "");
+      // The line break can belong to a block scalar that is the final entry now.
+      if (sameFrontmatterValue(text, trimmed)) frontmatter = encodeSource(trimmed);
+    }
     return new Uint8Array(
       Buffer.concat([
         base!.bytes.slice(0, sections.frontmatterRange.start),

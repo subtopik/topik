@@ -123,6 +123,19 @@ describe.each(PLATFORMS)("portable reads on %s", (platform) => {
       vi.spyOn(process, "platform", "get").mockReturnValue(platform);
   });
 
+  // Windows resolves `..` as text before it follows links.
+  test.skipIf(process.platform === "win32")("refuses a root that a link leads to", async () => {
+    const parent = await fixture();
+    await mkdir(join(parent, "actual", "assets"), { recursive: true });
+    await symlink("actual", join(parent, "alias"), "dir");
+    await symlink("actual/assets", join(parent, "deep"), "dir");
+    for (const root of [`${parent}/alias/`, `${parent}/alias/.`, `${parent}/deep/..`]) {
+      const read = await readPortableAssetFile({ root, path: "assets/hero.png" });
+      expect(reasonOf(read), root).toBe("symbolic-link");
+      expect(await classifyPortableNavigationPath({ root, path: "assets" }), root).toBe("other");
+    }
+  });
+
   test("is the default and reads a plain file", async () => {
     expect(DEFAULT_FILE_SAFETY).toBe("portable");
     expect(usesPortableFileReads()).toBe(true);

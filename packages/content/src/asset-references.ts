@@ -7,7 +7,10 @@ import { parseTopikContent } from "./content.js";
 import { plainText } from "./traversal.js";
 import { indexDocument, isReference, type DocumentIndex } from "./document-index.js";
 import { createReferenceSourceLookup } from "./reference-source.js";
-import { validateTopikAssetReference } from "./asset-reference-policy.js";
+import {
+  validateTopikAssetReference,
+  type TopikAssetReferenceValidation,
+} from "./asset-reference-policy.js";
 export * from "./asset-reference-policy.js";
 
 export interface TopikAssetReferenceSlot {
@@ -105,6 +108,8 @@ type ResourceNode = TreeNode & {
 interface LocatedOccurrence {
   occurrence: TopikAssetOccurrence;
   node: ResourceNode;
+  /** The checked source reference, shared by every use of one definition. */
+  validation: TopikAssetReferenceValidation;
   replace: (value: string) => void;
 }
 
@@ -126,14 +131,16 @@ function reservedScheme(value: string): boolean {
   return /^asset:/iu.test(decoded);
 }
 
-function classify(reference: string, parsed: string): TopikAssetOccurrenceKind {
-  if (reservedScheme(reference) || reservedScheme(parsed)) {
-    const result = validateTopikAssetReference(reference);
-    return reference === parsed && result.valid && result.kind === "asset"
+function classify(
+  reference: string,
+  parsed: string,
+  validation: TopikAssetReferenceValidation,
+): TopikAssetOccurrenceKind {
+  if (reservedScheme(reference) || reservedScheme(parsed))
+    return reference === parsed && validation.valid && validation.kind === "asset"
       ? "asset"
       : "reserved-asset";
-  }
-  return reference === parsed ? validateTopikAssetReference(reference).kind : "unsafe";
+  return reference === parsed ? validation.kind : "unsafe";
 }
 
 /** @internal Keep the source node available for diagnostics without extending the occurrence protocol. */
@@ -152,6 +159,12 @@ export function locateDocumentAssetOccurrences(
             parseTopikContent(source, { config: options.config, cache: options.cache }),
           ),
         );
+  const check = (reference: string, parsed: string) => {
+    const validation = validateTopikAssetReference(reference);
+    return { reference, validation, kind: classify(reference, parsed, validation) };
+  };
+  // Many short references can share one long definition, which is read and checked once.
+  const definitions = new Map<Node, ReturnType<typeof check>>();
   const result: LocatedOccurrence[] = [];
   for (const { node: untyped, path } of index.entries) {
     const node = untyped as ResourceNode;
@@ -172,18 +185,23 @@ export function locateDocumentAssetOccurrences(
       const resource = definition ?? node;
       const parsedReference = tag ? node.props?.[slot.attribute] : resource.url;
       if (typeof parsedReference !== "string") continue;
-      const reference =
-        tag || referenceFromSource === undefined
-          ? parsedReference
-          : referenceFromSource(resource as Node & { url: string });
-      const kind = classify(reference, parsedReference);
+      let checked = definition && definitions.get(definition);
+      if (checked === undefined) {
+        checked = check(
+          tag || referenceFromSource === undefined
+            ? parsedReference
+            : referenceFromSource(resource as Node & { url: string }),
+          parsedReference,
+        );
+        if (definition) definitions.set(definition, checked);
+      }
+      const { reference, validation, kind } = checked;
       if (
         link &&
         !options.includeGenericLinkCandidates &&
         kind !== "asset" &&
         kind !== "reserved-asset"
       ) {
-        const validation = validateTopikAssetReference(reference);
         if (!validation.valid || validation.kind !== "local" || !proven.has(validation.decodedPath))
           continue;
       }
@@ -215,6 +233,7 @@ export function locateDocumentAssetOccurrences(
       result.push({
         occurrence,
         node,
+        validation,
         replace(value) {
           if (tag) {
             node.props![slot.attribute] = value;

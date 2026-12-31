@@ -107,9 +107,22 @@ describe("invisible characters in mail and phone links", () => {
     "[t](MAILTO:a\u200b@b.example)",
     "[t](tel:\u20661)",
     "[t][l]\n\n[l]: tel:1\u200c",
+    "[t](mailto:a\u200d@b.example?subject=x)",
+    "[t](mailto:a@b.example#\u200d)",
+    "[t](mailto:a@b.example?subject=a\u202eb)",
+    "[t](mailto:a@b.example?subject=a\u200bb)",
     '{% card title="t" href="mailto:a\u202e@b.example" /%}',
   ])("are refused: %j", (source) => {
     expect(validateTopikContent(source).diagnostics).toMatchObject([{ id: "link-url-invisible" }]);
+  });
+
+  test.each([
+    "[t](mailto:a@b.example?subject=\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645)",
+    "[t](MAILTO:a@b.example?subject=\u{1f469}\u200d\u{1f4bb})",
+    "[t](mailto:a@b.example?body=co\u00adoperate)",
+    '{% card title="t" href="mailto:a@b.example?subject=\u{1f469}\u200d\u{1f4bb}" /%}',
+  ])("are accepted inside words and emoji after the question mark: %j", (source) => {
+    expect(validateTopikContent(source).diagnostics).toEqual([]);
   });
 
   test.each(["[t](mailto:a%E2%80%AE@b.example)", "[t](mailto:jörg@b.example)", "[t](tel:+1-2)"])(

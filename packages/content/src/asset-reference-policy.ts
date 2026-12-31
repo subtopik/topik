@@ -107,15 +107,17 @@ export function validateTopikAssetReference(reference: string): TopikAssetRefere
 
 /**
  * Whether a URL holds a character that is invisible or changes how the text around it reads. A
- * soft hyphen, ZWNJ or ZWJ is admitted after the host of an HTTP or HTTPS URL: Persian and Indic
- * words need the joiners, none of them reorders text, and the URL parser percent-encodes them
+ * soft hyphen, ZWNJ or ZWJ is admitted after the host of an HTTP or HTTPS URL, and after the `?` of
+ * a `mailto:` or `tel:` URL, where a subject or message is: Persian and Indic words and combined
+ * emoji need the joiners, none of them reorders text, and the URL parser percent-encodes them
  * there, so the destination is that of the encoded spelling, which is admitted too. In a host the
- * parser can drop them, and the link would lead somewhere other than it seems to.
+ * parser can drop them, and the link would lead somewhere other than it seems to. An address before
+ * the `?` has no use for them, and would look like another one.
  */
 export function hasUnsafeUrlCharacters(url: string): boolean {
-  const [, origin, rest] = /^(https?:[/\\]*[^/?#\\]+)(.*)$/isu.exec(url) ?? [];
-  if (origin === undefined) return containsUnsafeUnicode(url);
-  return containsUnsafeUnicode(origin + rest.replace(/[\u00ad\u200c\u200d]/gu, "-"));
+  const [, target, rest] = /^(https?:[/\\]*[^/?#\\]+|(?:mailto|tel):[^?]*)(.*)$/isu.exec(url) ?? [];
+  if (target === undefined) return containsUnsafeUnicode(url);
+  return containsUnsafeUnicode(target + rest.replace(/[\u00ad\u200c\u200d]/gu, "-"));
 }
 
 function unsafe(reference: string): TopikAssetReferenceValidation {

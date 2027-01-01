@@ -1,5 +1,5 @@
 import { tagDeclarations, tagOptions } from "./tag-options.js";
-import type { Blockquote, Nodes, Root, ThematicBreak } from "mdast";
+import type { Blockquote, List, Nodes, Root, ThematicBreak } from "mdast";
 import { defaultHandlers, toMarkdown, type Handle } from "mdast-util-to-markdown";
 import { frontmatterToMarkdown } from "mdast-util-frontmatter";
 import { tagToMarkdown } from "@topik/remark-tags";
@@ -420,9 +420,44 @@ const thematicBreak: Handle = (node: ThematicBreak, parent, state) => {
   return marker.repeat(3);
 };
 
+/**
+ * The default writer takes the other bullet for a list that opens with an empty item, first in two
+ * items, because `- - -` is a rule. After another list the outer two already use that bullet, and
+ * `* * *` is a rule as well, so this list keeps the first bullet: `* * -`.
+ */
+function listHandler(): Handle {
+  /**
+   * The bullet of the item that each open list is directly in, so the last one is that of the
+   * grandparent list. A tag between two lists ends the line of bullets, but is not on the stack.
+   */
+  const around: (string | undefined)[] = [];
+  return (node: List, parent, state, info) => {
+    const first = node.children[0];
+    const bulletAround = parent?.type === "listItem" ? state.bulletCurrent : undefined;
+    const opensRule =
+      !node.ordered &&
+      first?.children.length === 0 &&
+      state.stack.slice(-3).join() === "listItem,list,listItem" &&
+      state.indexStack.slice(-3).join() === "0,0,0" &&
+      bulletAround === "*" &&
+      around.at(-1) === "*";
+    const last = state.indexStack.length - 1;
+    if (opensRule) {
+      // Only the default writer's choice of bullet reads these two before it writes the items.
+      state.bulletLastUsed = undefined;
+      state.indexStack[last] = 1;
+    }
+    around.push(bulletAround);
+    const written = defaultHandlers.list(node, parent, state, info);
+    around.pop();
+    if (opensRule) state.indexStack[last] = 0;
+    return written;
+  };
+}
+
 function writeMarkdown(tree: Root, registry: Registry, pinMarks: boolean): string {
   const written = toMarkdown(tree, {
-    handlers: { blockquote, thematicBreak },
+    handlers: { blockquote, list: listHandler(), thematicBreak },
     extensions: [
       gfmToMarkdown(),
       markWriterExtension(tree as TreeNode, { pin: pinMarks }),

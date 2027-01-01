@@ -218,20 +218,29 @@ function convert(
   };
   // One-based source line for each one-based output line, for diagnostics.
   const outputLines: number[] = [];
-  let out = "";
+  // Output is kept as finished lines and the line being written, so that checking the current line
+  // for each tag does not read everything written before it.
+  const finished: string[] = [];
+  let finishedLength = 0;
+  let currentLine = "";
   const emit = (value: string, at: number, copied: boolean): void => {
     if (outputLines.length === 0) outputLines.push(lineIndex(lines, at) + 1);
     for (const end of value.matchAll(LINE_END_RE))
       outputLines.push(lineIndex(lines, copied ? at + end.index + end[0].length : at) + 1);
-    out += value;
+    const lineStart = Math.max(value.lastIndexOf("\n"), value.lastIndexOf("\r")) + 1;
+    if (lineStart === 0) currentLine += value;
+    else {
+      finished.push(currentLine, value.slice(0, lineStart));
+      finishedLength += currentLine.length + lineStart;
+      currentLine = value.slice(lineStart);
+    }
   };
   const copy = (start: number, end: number): void => emit(source.slice(start, end), start, true);
   // Tags start their own lines: drop whitespace-only indentation before them.
   const startLine = (at: number): void => {
-    let lineStart = Math.max(out.lastIndexOf("\n"), out.lastIndexOf("\r")) + 1;
     // An initial BOM is not line content; keep it before the tag.
-    if (lineStart === 0 && out.charCodeAt(0) === 0xfeff) lineStart = 1;
-    if (!/[^ \t]/u.test(out.slice(lineStart))) out = out.slice(0, lineStart);
+    const mark = finishedLength === 0 && currentLine.startsWith("\uFEFF") ? 1 : 0;
+    if (!/[^ \t]/u.test(currentLine.slice(mark))) currentLine = currentLine.slice(0, mark);
     else emit(eolAt(at), at, false);
   };
   // Mintlify code groups hold titled fences; Topik wraps each in a code tab.
@@ -334,7 +343,7 @@ function convert(
       openWrap(columns, start + first);
       start += first;
     }
-    const shift = out.length - start;
+    const shift = finishedLength + currentLine.length - start;
     const track = (from: number, to: number): void => {
       while (from < to && " \t\r\n".includes(source[from])) from++;
       while (to > from && " \t\r\n".includes(source[to - 1])) to--;
@@ -455,6 +464,7 @@ function convert(
       message: `<${unclosed.name}> is never closed; source kept`,
     };
 
+  const out = finished.join("") + currentLine;
   // Conversion is transactional: never claim a partial or invalid migration.
   if (warnings.length > 0) return kept();
   for (const code of indentedCodeIn(source, tree, bomLength, lines, mdx ? null : bodyLines))

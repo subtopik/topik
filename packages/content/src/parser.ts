@@ -293,18 +293,18 @@ function blankBetween(nodes: readonly TreeNode[]): boolean | undefined {
 }
 
 /**
- * Inside a block quote, micromark keeps the blank lines that end a list or a
+ * Inside a block quote or a footnote, micromark keeps the blank lines that end a list or a
  * nested list in that list, so it can mark a list loose for blank lines after
  * its last item and an item tight although a blank line separates its blocks.
  * Derive both flags from content lines as CommonMark defines them: a list is
- * loose between items, an item between its own blocks.
+ * loose between items, an item between its own blocks, so an empty item is tight.
  */
 function listSpacing(root: TreeNode): void {
   const pending = [root];
   while (pending.length) {
     const node = pending.pop()!;
     const children = node.children ?? [];
-    if (node.type === "list" || (node.type === "listItem" && children.length)) {
+    if (node.type === "list" || node.type === "listItem") {
       const spread = blankBetween(children);
       if (spread !== undefined) (node as TreeNode & { spread?: boolean }).spread = spread;
     }

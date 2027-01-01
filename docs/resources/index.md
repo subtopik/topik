@@ -346,7 +346,9 @@ not followed; they do not affect `valid`. Every diagnostic has all six fields:
   itself failed.
 - `id` is a stable identifier such as `resource-invalid`, `resource-duplicate`,
   `reference-unresolved`, `membership-inconsistent`, `content-invalid`,
-  `resource-json-invalid` or `resource-none-found`, or `null` when there is none.
+  `resource-json-invalid`, `resource-encoding-invalid` for a file that is not
+  UTF-8, `resource-name-invalid` for a file or directory name that is not UTF-8,
+  or `resource-none-found`, or `null` when there is none.
 - `file`, `resource`, `pointer` and `message` are reduced to the same safe
   labels as the human-readable report.
 

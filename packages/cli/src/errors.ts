@@ -61,9 +61,11 @@ const PUBLIC_CLI_ERROR_MESSAGES = Object.freeze({
   "project-platform-unsupported":
     "--file-safety anchored requires descriptor-anchored file reads, which only Linux provides. Use --file-safety portable on a workspace you trust, or run on Linux, for example in WSL 2 or a Linux container.",
   "resource-access-failed": "Resource input could not be accessed.",
+  "resource-encoding-invalid": "Resource input is not valid UTF-8 text.",
   "resource-format-unsupported": "Resource input format is unsupported.",
   "resource-json-invalid": "JSON resource input could not be parsed.",
   "resource-jsonl-invalid": "JSONL resource input could not be parsed.",
+  "resource-name-invalid": "File or directory name is not valid UTF-8. Rename it to validate it.",
   "resource-none-found": "No resources were found to validate.",
   "resource-read-failed": "Resource input could not be read.",
   "resource-validation-failed": "Resource validation failed.",

@@ -65,7 +65,8 @@ invisible or change the reading direction, such as a zero-width space or a
 bidirectional control. Percent-encode such a character, for example `%E2%80%8B`
 for a zero-width space. Zero-width joiners, non-joiners, and soft hyphens, which
 some addresses use inside words, are accepted after the host. None of these
-characters is accepted in the host.
+characters is accepted in the host. `mailto:` and `tel:` links accept these three
+only after the `?`, such as in a subject.
 
 Images and downloadable files also follow the [asset rules](../resources/assets.md).
 Authors use local paths or HTTPS.

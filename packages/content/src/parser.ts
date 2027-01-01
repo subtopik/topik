@@ -181,51 +181,58 @@ export function parseDocumentTree(
     const rawHeaders = new WeakMap<Node, string>();
     const syntaxOptions = { ...tagOptions(registry), fencedCodeHeaders: rawHeaders };
     const declarations = tagDeclarations(registry);
-    tree = fromMarkdown(normalized.source, {
-      extensions: [
-        ...(hasFrontmatter(normalized.source) ? [frontmatter()] : []),
-        ...gfmSyntax(),
-        tagSyntax(declarations, syntaxOptions),
-        headingIdSyntax(),
-        // Token offsets do not count the one byte order mark the parser skips.
-        parserLimitSyntax(normalized.source.replace(/^\uFEFF/u, "")),
-      ],
-      mdastExtensions: [
-        {
-          transforms: [
-            (root) => {
-              assertTreeLimits(root as TreeNode);
-              return root;
-            },
-          ],
-        },
-        ...gfmFromMarkdown(),
-        frontmatterFromMarkdown(),
-        tagFromMarkdown(declarations, syntaxOptions),
-        {
-          transforms: [
-            (root) => {
-              assertTreeLimits(root as TreeNode);
-              return root;
-            },
-          ],
-        },
-        referenceSourceExtension(),
-        headingIdFromMarkdown(),
-        {
-          exit: {
-            resourceTitle() {
-              const node = this.stack.at(-1) as { title?: string | null };
-              if (node.title === null) node.title = "";
-            },
-            definitionTitle() {
-              const node = this.stack.at(-1) as { title?: string | null };
-              if (node.title === null) node.title = "";
+    const misplacedChecks = new Set<number>();
+    const parse = () =>
+      fromMarkdown(normalized.source, {
+        extensions: [
+          ...(hasFrontmatter(normalized.source) ? [frontmatter()] : []),
+          ...gfmSyntax(misplacedChecks),
+          tagSyntax(declarations, syntaxOptions),
+          headingIdSyntax(),
+          // Token offsets do not count the one byte order mark the parser skips.
+          parserLimitSyntax(normalized.source.replace(/^\uFEFF/u, "")),
+        ],
+        mdastExtensions: [
+          {
+            transforms: [
+              (root) => {
+                assertTreeLimits(root as TreeNode);
+                return root;
+              },
+            ],
+          },
+          ...gfmFromMarkdown(misplacedChecks),
+          frontmatterFromMarkdown(),
+          tagFromMarkdown(declarations, syntaxOptions),
+          {
+            transforms: [
+              (root) => {
+                assertTreeLimits(root as TreeNode);
+                return root;
+              },
+            ],
+          },
+          referenceSourceExtension(),
+          headingIdFromMarkdown(),
+          {
+            exit: {
+              resourceTitle() {
+                const node = this.stack.at(-1) as { title?: string | null };
+                if (node.title === null) node.title = "";
+              },
+              definitionTitle() {
+                const node = this.stack.at(-1) as { title?: string | null };
+                if (node.title === null) node.title = "";
+              },
             },
           },
-        },
-      ],
-    }) as ContentDocument;
+        ],
+      });
+    // Each pass has the whole parser budget: a misplaced checkbox must not refuse a document that
+    // fits, and there are never more than two passes.
+    let root = parse();
+    if (misplacedChecks.size > 0) root = parse();
+    tree = root as ContentDocument;
     const nodeCount = assertTreeLimits(tree as TreeNode);
     listSpacing(tree as TreeNode);
     normalized.restorePositions(tree as TreeNode);

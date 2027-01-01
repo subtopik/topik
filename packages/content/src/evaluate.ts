@@ -5,8 +5,8 @@ import { components, type Registry } from "./registry.js";
 import { validateDocument } from "./validation.js";
 import { assertDataLimits, ContentLimitError, CONTENT_LIMITS } from "./limits.js";
 import { indexDocument, materializeReferences } from "./document-index.js";
-import { footnoteKey } from "./footnotes.js";
-import { assignAnchorIds, isAnchorNode } from "./headings.js";
+import { anchorNodesInOrder, footnoteKey } from "./footnotes.js";
+import { assignAnchorIds } from "./headings.js";
 import { inlineParentTypes } from "./node-grammar.js";
 import { writeDocument } from "./writer.js";
 import { hasControlCharacters } from "./text-controls.js";
@@ -183,8 +183,7 @@ function resolveDocument(
     throw new ContentEvaluationError("Evaluation context must be a plain data object");
   const resolved = structuredClone(document);
   const index = indexDocument(resolved);
-  if (includeHeadingIds)
-    assignAnchorIds(index.entries.filter(({ node }) => isAnchorNode(node)).map(({ node }) => node));
+  if (includeHeadingIds) assignAnchorIds(anchorNodesInOrder(resolved));
   materializeReferences(resolved, index);
   let interpolatedLength = 0;
   type StringPlan = { parts: string[]; length: number };

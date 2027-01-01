@@ -76,7 +76,10 @@ export function headingIdFromMarkdown(): ReaderExtension {
     enter: {
       topikHeadingId(token) {
         const value = this.sliceSerialize(token).slice(2, -2).trim().slice(1);
-        this.enter({ type: "topikHeadingId", value } as never, token);
+        // Alternative text is plain text, where tags keep their source spelling too.
+        if (this.stack.some((node) => node.type === "image"))
+          this.enter({ type: "text", value: this.sliceSerialize(token) }, token);
+        else this.enter({ type: "topikHeadingId", value } as never, token);
       },
     },
     exit: {

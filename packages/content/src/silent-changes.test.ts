@@ -65,10 +65,26 @@ describe("heading ID syntax in alternative text", () => {
 
 describe("anchors of accordions in footnotes", () => {
   const note = (label: string, title: string) =>
-    `[^${label}]: {% accordion title="${title}" %}\n    x\n    {% /accordion %}\n`;
+    `[^${label}]: {% accordion title="${title}" %}\n    note ${label}\n    {% /accordion %}\n`;
 
   function targets(source: string): { id: string; kind: string }[] {
     return analyzeTopikContent(source).anchors.map(({ id, kind }) => ({ id, kind }));
+  }
+
+  /** The rendered ID of the accordion in each footnote, by footnote label. */
+  function noteIds(source: string): Record<string, string | undefined> {
+    const rendered = evaluateDocumentForRendering(
+      parseDocumentTree(source).document!,
+      {},
+      components,
+    );
+    return Object.fromEntries(
+      rendered.children.flatMap((node) =>
+        node.type === "footnoteDefinition"
+          ? [[node.identifier, /"topikAnchorId":"([^"]*)"/u.exec(JSON.stringify(node))?.[1]]]
+          : [],
+      ),
+    );
   }
 
   test.each([
@@ -79,6 +95,13 @@ describe("anchors of accordions in footnotes", () => {
     const formatted = format(source);
     expect(formatted).not.toBe(source);
     expect(targets(formatted)).toEqual(targets(source));
+    expect(noteIds(formatted)).toEqual(noteIds(source));
+  });
+
+  test("are numbered by first reference, not by where the notes are written", () => {
+    const source = `${note("2", "A")}\n${note("1", "A")}\n# A\n\nText[^1] and[^2]\n`;
+    expect(noteIds(source)).toEqual({ "1": "a-1", "2": "a-2" });
+    expect(noteIds(format(source))).toEqual({ "1": "a-1", "2": "a-2" });
   });
 
   test("are numbered after the page, and rendered as analyzed", () => {

@@ -338,3 +338,34 @@ describe("a byte order mark in text", () => {
     });
   });
 });
+
+describe("nested lists that open with empty items", () => {
+  test.each([
+    // Three of the same bullet on one line would be a rule.
+    ["- a\n\n* - *\n", "- a\n\n* * -\n"],
+    ["- a\n\n* - * -\n", "- a\n\n* * * -\n"],
+    ["- a\n\n* - *\n    * b\n", "- a\n\n* * -\n    - b\n"],
+    ["> - a\n>\n> * - *\n", "> - a\n>\n> * * -\n"],
+    ["1. - a\n\n   * - *\n", "1. - a\n\n   * * -\n"],
+    ["- a\n\n* - *\n\n- b\n", "- a\n\n* * -\n\n- b\n"],
+  ])("writes %j without a rule", (source, to) => {
+    roundtrip(source);
+    expect(formatTopikContent(source)).toMatchObject({ ok: true, formatted: to });
+  });
+
+  test.each([
+    "- - *\n",
+    "- a\n\n* *\n",
+    "- a\n\n1. * *\n",
+    "- a\n\n* 1. *\n",
+    "- a\n\n* * * b\n",
+    "- a\n\n* * ---\n",
+    "- a\n\n* b\n\n  - -\n",
+    // A tag between the lists puts their bullets on different lines.
+    "- a\n\n* {% callout %}\n  * *\n  {% /callout %}\n",
+    "- a\n\n* * {% callout %}\n    *\n    {% /callout %}\n",
+  ])("keeps the bullets of %j, which is no rule", (source) => {
+    roundtrip(source);
+    expect(formatTopikContent(source)).toMatchObject({ ok: true, formatted: source });
+  });
+});

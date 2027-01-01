@@ -104,7 +104,7 @@ const href = z
         return false;
       }
     },
-    { message: "href must be a valid http or https URL" },
+    { message: "href must be a valid http or https URL without a username or password" },
   );
 
 const navNodeSchema: z.ZodType<WikiNavNode> = z.lazy(() =>

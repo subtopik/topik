@@ -222,18 +222,22 @@ describe("parseWikiConfig", () => {
     ).toThrow();
   });
 
-  test.each(["https://", "http://", "https://[invalid"])(
-    "rejects malformed external URL %s",
-    (href) => {
-      expect(() =>
-        parseWikiConfig({
-          id: "docs",
-          title: "Docs",
-          navigation: [{ type: "link", title: "Malformed", href }],
-        }),
-      ).toThrow("href must be a valid http or https URL");
-    },
-  );
+  test.each([
+    "https://",
+    "http://",
+    "https://[invalid",
+    "https://accounts.example:x@other.example/",
+    "https://user@other.example",
+    "https://@other.example",
+  ])("rejects malformed or credential-bearing external URL %s", (href) => {
+    expect(() =>
+      parseWikiConfig({
+        id: "docs",
+        title: "Docs",
+        navigation: [{ type: "link", title: "Malformed", href }],
+      }),
+    ).toThrow("href must be a valid http or https URL");
+  });
 
   test.each([
     ["page", [{ type: "page", slug: "intro", icon: "foo/bar" }]],
@@ -245,6 +249,18 @@ describe("parseWikiConfig", () => {
     expect(() => parseWikiConfig({ id: "docs", title: "Docs", navigation })).toThrow(
       "Icons must be lowercase DNS-style names",
     );
+  });
+
+  test.each([
+    "https://example.com/@handle",
+    "https://example.com?to=a@b.example",
+    "https://example.com:8443#a@b",
+    "http://[::1]:80/",
+  ])("accepts %s, whose host has no credentials", (href) => {
+    for (const type of ["link", "tab", "dropdown"])
+      expect(() =>
+        parseWikiConfig({ id: "docs", title: "Docs", navigation: [{ type, title: "A", href }] }),
+      ).not.toThrow();
   });
 
   test("rejects switchers that define both an internal slug and external href", () => {

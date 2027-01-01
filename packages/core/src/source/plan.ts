@@ -1,4 +1,5 @@
 import { posix } from "node:path";
+import { pagePathToTitleFallback } from "../compile/wiki";
 import { isDeepStrictEqual } from "node:util";
 import {
   formatTopikContent,
@@ -1619,6 +1620,11 @@ function planDocumentOperation(
       ).content,
       scope.referenceRepairKeys.has(op.resource),
       next.type === "Guide" && hasCollectionTags(state.configs.get(config!)),
+      next.type === "Guide"
+        ? next.spec.slug
+        : next.type === "WikiPage"
+          ? pagePathToTitleFallback(posix.relative(source.directory, path).replace(/\.mdx?$/, ""))
+          : undefined,
     ),
   );
   if (op.kind === "move") state.deleted.add(document!.path);

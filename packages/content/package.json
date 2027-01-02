@@ -1,6 +1,6 @@
 {
   "name": "@topik/content",
-  "version": "0.1.0-alpha.8",
+  "version": "0.1.0-alpha.9",
   "description": "Declarative Topik content model, Markdown format, validation and rendering",
   "keywords": [
     "content",

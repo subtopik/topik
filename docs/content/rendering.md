@@ -661,6 +661,18 @@ validated. The caller owns validation of the tree. The renderer checks only its
 browser-facing asset and navigation fields. `TopikContent` accepts source
 strings, not trusted trees.
 
+## Migrate from 0.1.0-alpha.8
+
+1. Pass the session token from [pairing](https://github.com/subtopik/topik/blob/main/docs/preview-protocol.md#pairing) as
+   `token` to `createPreviewAssetAdapter`. It is required.
+2. A `resolveLink` hook passed to `renderTopikMarkdown`, `renderTopikContent` or
+   `renderTrustedTopikTree` must return `undefined` for the ordinary links and
+   card destinations that it does not rewrite. It receives every authored
+   destination, not only `ref://` links.
+3. Custom `TopikLink` and `TopikCard` components must use `href` as it is. It is
+   already resolved, so a component that calls the application's resolver itself
+   resolves the link twice. The `__topikResolvedHref` prop is gone.
+
 ## Migrate from 0.1.0-alpha.7
 
 1. A hand-written complete `TopikComponentMap` must add `TopikColumns`,

@@ -521,6 +521,15 @@ The current content schema version is `0.3.0` and `FORMAT_VERSION` is `2`. These
 versions describe the content contract. They are separate from package versions
 and from the `apiVersion` of [resource envelopes](../resources/index.md).
 
+## Migrate from 0.1.0-alpha.8
+
+1. Percent-encode invisible characters, and characters that change the reading
+   direction, in `mailto:` and `tel:` links and in the external URLs of cards.
+   They are refused with `link-url-invisible`.
+2. Check links to accordions without an explicit `id` in documents that also have
+   accordions in footnotes. Generated IDs number footnotes last, so such an
+   accordion can have another ID. Give it an `id` to keep links stable.
+
 ## Migrate from 0.1.0-alpha.7
 
 Content schema `0.3.0` and `FORMAT_VERSION` `2` change some syntax and the

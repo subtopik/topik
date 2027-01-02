@@ -1,6 +1,6 @@
 {
   "name": "@topik/codemod",
-  "version": "0.1.0-alpha.8",
+  "version": "0.1.0-alpha.9",
   "description": "Codemods for migrating content to Topik",
   "keywords": [
     "codemod",

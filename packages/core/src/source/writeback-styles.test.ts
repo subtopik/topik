@@ -262,7 +262,9 @@ const deleteThird = (desired: Resource[]) => {
     nodes
       .filter((node) => node.type !== "page" || node.page !== "third")
       .map((node) =>
-        "children" in node ? ({ ...node, children: remove(node.children) } as WikiNavNode) : node,
+        "children" in node && node.children
+          ? ({ ...node, children: remove(node.children) } as WikiNavNode)
+          : node,
       );
   const wiki = wikiOf(desired);
   wiki.spec.navigation = remove(

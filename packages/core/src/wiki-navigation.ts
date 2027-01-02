@@ -83,23 +83,23 @@ export function resolveWikiContentReference(
 
 /** Returns true for tab, dropdown, and group nodes containing navigation children. */
 export function hasWikiNavChildren(node: WikiNavNode): node is WikiNavContainerNode {
-  return "children" in node;
+  return "children" in node && node.children !== undefined;
 }
 
 export function isInternalWikiTab(node: WikiNavNode): node is WikiInternalTabNavNode {
-  return node.type === "tab" && "children" in node;
+  return node.type === "tab" && node.children !== undefined;
 }
 
 export function isExternalWikiTab(node: WikiNavNode): node is WikiExternalTabNavNode {
-  return node.type === "tab" && "href" in node;
+  return node.type === "tab" && node.href !== undefined;
 }
 
 export function isInternalWikiDropdown(node: WikiNavNode): node is WikiInternalDropdownNavNode {
-  return node.type === "dropdown" && "children" in node;
+  return node.type === "dropdown" && node.children !== undefined;
 }
 
 export function isExternalWikiDropdown(node: WikiNavNode): node is WikiExternalDropdownNavNode {
-  return node.type === "dropdown" && "href" in node;
+  return node.type === "dropdown" && node.href !== undefined;
 }
 
 /**

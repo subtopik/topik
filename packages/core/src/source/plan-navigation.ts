@@ -31,7 +31,7 @@ export function sourceNavigation(
         ...(node.hidden !== undefined ? { hidden: node.hidden } : {}),
       };
     }
-    return "children" in node
+    return "children" in node && node.children
       ? {
           ...node,
           children: sourceNavigation(

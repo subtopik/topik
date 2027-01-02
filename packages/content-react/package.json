@@ -62,7 +62,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitest/browser-playwright": "catalog:",
     "jsdom": "^29.1.1",
-    "katex": "^0.19.4",
+    "katex": "^0.19.5",
     "pele": "catalog:",
     "playwright": "catalog:",
     "react": "^19.3.1",

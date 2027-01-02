@@ -490,6 +490,37 @@ Linux refuses a link anywhere in the path as you give it, so pass the real
 path. macOS and Windows follow links above the output directory, because
 system paths such as `/var` and `/tmp` are links there.
 
+## Migrate from 0.1.0-alpha.8
+
+When you upgrade from `0.1.0-alpha.7`, follow
+[its steps](#migrate-from-010-alpha7) too.
+
+1. Install every `@topik/*` package from the `alpha` tag, such as
+   `npm install @topik/cli@alpha`, so the packages match.
+2. Compile the project once and fix what fails:
+   - A card on a Course page whose `href` names no declared page, or a relative
+     link in a Guide such as `./missing`, fails with `link-page-not-found`. In a
+     Course, this includes application URLs such as `/account`; write the full
+     URL.
+   - An external link in a Wiki navigation that contains a username or password
+     is refused. Remove them from the URL.
+   - A Markdown file over 4 MiB fails with `document-too-large`. Split the page.
+   - Attributes set only in `.git/info/attributes` or in a file named by
+     `core.attributesFile` have no effect. Move them to a
+     [`.gitattributes` file](./manifest.md#inside-a-git-checkout) in the checkout.
+3. A script that runs `topik validate` must point at a directory with resources.
+   The command exits with status 1 when it finds none, and when a resource file
+   is not valid UTF-8.
+4. Code that passes `gitExecutable` to `compile()`, `lint()`, `watch()`,
+   `readPortableAssetFile()` or a standalone compiler must drop that option. The
+   reasons `git-evidence-unavailable` and `git-repository-untrusted` are gone.
+5. Preview clients of `topik dev` must require `topik-preview/3` and
+   [pair](https://github.com/subtopik/topik/blob/main/docs/preview-protocol.md#pairing) before they read resources, events or
+   blobs.
+6. TypeScript code that tells Wiki tabs or dropdowns apart with
+   `"children" in node` must check `node.children !== undefined`, or call
+   `hasWikiNavChildren` from `@topik/core`.
+
 ## Migrate from 0.1.0-alpha.7
 
 1. Use Node.js 22.22 or later.

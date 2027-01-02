@@ -369,3 +369,34 @@ describe("nested lists that open with empty items", () => {
     expect(formatTopikContent(source)).toMatchObject({ ok: true, formatted: source });
   });
 });
+
+describe("a list that ends with an empty item before another list", () => {
+  test.each([
+    "*\n-",
+    "*\n- b",
+    "*\n1.",
+    "1.\n- b",
+    "- a\n-\n* b",
+    "- [x] a\n-\n* b",
+    "- *\n  - b",
+    "a\n\n*\n-",
+    "- a\n\n*\n-",
+    "* a\n-",
+    "*\n\n-",
+  ])("formats %j in every container", (lists) => {
+    const indented = (by: string) => lists.replace(/\n(?!\n)/gu, `\n${by}`);
+    roundtrip(`${lists}\n`);
+    roundtrip(`x[^1]\n\n[^1]:\n    ${indented("    ")}\n`);
+    roundtrip(`> ${lists.replace(/\n/gu, "\n> ")}\n`);
+    roundtrip(`1. ${indented("   ")}\n`);
+  });
+
+  test("is as tight in a footnote with a blank line after it as without one", () => {
+    const compiled = (separator: string) => {
+      const result = compileTopikContent(`x[^1]\n\n[^1]:\n    - a\n    -\n${separator}    * b\n`);
+      if (!result.ok) throw new Error("Expected valid content");
+      return result.tree;
+    };
+    expect(compiled("\n")).toEqual(compiled(""));
+  });
+});

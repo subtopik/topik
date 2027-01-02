@@ -496,7 +496,7 @@ function planWikiSource(draft: InitializationDraft): Record<string, unknown> {
         node.sourcePath = posix
           .relative(directory || ".", paths.get(`WikiPage/${node.page}`)!)
           .replace(/\.md$/, "");
-      else if ("children" in node) transportSources(node.children);
+      else if ("children" in node && node.children) transportSources(node.children);
     }
   };
   if (wiki.spec.navigation) transportSources(wiki.spec.navigation);

@@ -4,8 +4,22 @@
  */
 
 export type WikiNavigation = WikiTabNavNode[] | WikiDropdownNavNode[] | WikiSidebarNavNode[];
-export type WikiTabNavNode = WikiInternalTabNavNode | WikiExternalTabNavNode;
-export type WikiDropdownNavNode = WikiInternalDropdownNavNode | WikiExternalDropdownNavNode;
+export type WikiTabNavNode =
+  | (WikiInternalTabNavNode & {
+      href?: never;
+    })
+  | (WikiExternalTabNavNode & {
+      children?: never;
+      slug?: never;
+    });
+export type WikiDropdownNavNode =
+  | (WikiInternalDropdownNavNode & {
+      href?: never;
+    })
+  | (WikiExternalDropdownNavNode & {
+      children?: never;
+      slug?: never;
+    });
 export type WikiSidebarNavNode = WikiGroupNavNode | WikiPageNavNode | WikiLinkNavNode;
 export type WikiNavContainerNode =
   | WikiGroupNavNode

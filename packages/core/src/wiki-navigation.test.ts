@@ -414,3 +414,22 @@ test("a query-only link stays on its page beside a same-named folder", () => {
       search: href,
     });
 });
+
+test("a tab or dropdown property set to undefined counts as absent", () => {
+  const href = "https://example.com";
+  const children = [{ type: "page" as const, page: "intro", slug: "" }];
+  const externalTab = { type: "tab" as const, title: "Out", href, children: undefined };
+  const externalDropdown = { type: "dropdown" as const, title: "Out", href, children: undefined };
+  const internalTab = { type: "tab" as const, title: "In", children, href: undefined };
+  const internalDropdown = { type: "dropdown" as const, title: "In", children, href: undefined };
+
+  expect([externalTab, externalDropdown].map(hasWikiNavChildren)).toEqual([false, false]);
+  expect([internalTab, internalDropdown].map(hasWikiNavChildren)).toEqual([true, true]);
+  expect([externalTab, internalTab].map(isExternalWikiTab)).toEqual([true, false]);
+  expect([externalTab, internalTab].map(isInternalWikiTab)).toEqual([false, true]);
+  expect([externalDropdown, internalDropdown].map(isExternalWikiDropdown)).toEqual([true, false]);
+  expect([externalDropdown, internalDropdown].map(isInternalWikiDropdown)).toEqual([false, true]);
+  expect(resolveWikiNavigation([externalTab, internalTab]).pages.map(({ page }) => page)).toEqual([
+    "intro",
+  ]);
+});

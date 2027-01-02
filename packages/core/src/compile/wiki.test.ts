@@ -334,10 +334,10 @@ navigation:
     const wiki = result.resources.find((resource) => resource.type === "Wiki")!;
     const tab = wiki.spec.navigation![0];
     expect(tab).toMatchObject({ type: "tab", slug: "docs" });
-    if (tab.type !== "tab" || !("children" in tab)) throw new Error("Expected tab");
+    if (tab.type !== "tab" || !tab.children) throw new Error("Expected tab");
     const dropdown = tab.children[0];
     expect(dropdown).toMatchObject({ type: "dropdown", slug: "guides" });
-    if (dropdown.type !== "dropdown" || !("children" in dropdown)) {
+    if (dropdown.type !== "dropdown" || !dropdown.children) {
       throw new Error("Expected dropdown");
     }
     const group = dropdown.children[0];
@@ -383,10 +383,10 @@ navigation:
     const wiki = result.resources.find((resource) => resource.type === "Wiki")!;
     const tab = wiki.spec.navigation![0];
     expect(tab).not.toHaveProperty("slug");
-    if (tab.type !== "tab" || !("children" in tab)) throw new Error("Expected tab");
+    if (tab.type !== "tab" || !tab.children) throw new Error("Expected tab");
     const dropdown = tab.children[0];
     expect(dropdown).not.toHaveProperty("slug");
-    if (dropdown.type !== "dropdown" || !("children" in dropdown)) {
+    if (dropdown.type !== "dropdown" || !dropdown.children) {
       throw new Error("Expected dropdown");
     }
     const group = dropdown.children[0];

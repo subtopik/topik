@@ -20,6 +20,7 @@ import type { Course } from "@topik/schema/course/v1";
 import type { CourseModule } from "@topik/schema/course-module/v1";
 import type { CoursePage } from "@topik/schema/course-page/v1";
 import type { Person } from "@topik/schema/person/v1";
+import { extractTopikAssetOccurrences } from "@topik/content";
 import type { Resource } from "../resource.js";
 import {
   collectionConfigPath,
@@ -623,6 +624,9 @@ function request(
         },
       } as Resource);
       target.spec.content.value = `${target.spec.content.value.replace(/\n*$/u, "\n")}\n![Added image](asset:${name})\n`;
+      // In a code fence that the page leaves open, the image is code and nothing uses the Asset.
+      const occurrences = extractTopikAssetOccurrences(target.spec.content.value);
+      if (!occurrences.some(({ reference }) => reference === `asset:${name}`)) return undefined;
       return {
         desired,
         operations: [{ kind: "update", resource: key(target) }],
